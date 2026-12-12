@@ -1,5 +1,6 @@
 import type { World, OrderTarget } from '../sim/world';
 import type { Ability } from '../sim/types';
+import { EQUIPMENT } from './equipment';
 
 /**
  * Selection and order logic shared by every renderer. It only needs tile coordinates (via `pickVehicle`/`pickUnit`) and
@@ -12,6 +13,10 @@ export interface SelectionHost {
   selected: Set<number>;
   inspect: OrderTarget | null;
   audio: { play(name: string): void } | null;
+  /** control groups, shared between the 2D and the 3D command handler */
+  groups?: Map<number, number[]>;
+  /** scroll the camera when the mouse is at the edge of the screen */
+  edgeScroll?: boolean;
 }
 
 /** Nearest vehicle within its own footprint of a tile position, or null. */
@@ -35,6 +40,11 @@ export function pickUnit(w: World, x: number, y: number): number | null {
 
 export class Commands {
   private lastRight = { id: -1, t: 0 };
+  private lastLeft = { id: -1, t: 0 };
+  private lastGroup = { n: -1, t: 0 };
+  /** control groups 1-9 (Ctrl+digit stores the selection, the digit recalls it; twice quickly centres the camera on it) */
+  private ownGroups = new Map<number, number[]>();
+  get groups(): Map<number, number[]> { return this.host.groups ?? this.ownGroups; }
   /** dispatch priority for new orders: 1 = lights and sirens, 2 = normal driving */
   prio: 1 | 2 = 1;
 
@@ -50,6 +60,59 @@ export class Commands {
     if (!additive) this.host.selected.clear();
     for (const id of ids) this.host.selected.add(id);
     this.host.inspect = null;
+  }
+  setGroup(n: number): void {
+    const ids = [...this.host.selected].filter(id => this.host.world?.vehicles.has(id) || this.host.world?.responders.has(id));
+    if (ids.length) { this.groups.set(n, ids); this.host.audio?.play('order'); } else this.groups.delete(n);
+  }
+  /** Recall a group; returns the average position when it was asked twice in a row (so the caller can centre the camera). */
+  recallGroup(n: number): { x: number; y: number } | null | false {
+    const w = this.host.world;
+    if (!w) return false;
+    const ids = (this.groups.get(n) ?? []).filter(id => w.vehicles.has(id) || w.responders.has(id));
+    if (!ids.length) return false;
+    this.groups.set(n, ids);
+    this.select(ids);
+    const now = performance.now(), twice = this.lastGroup.n === n && now - this.lastGroup.t < 450;
+    this.lastGroup = { n, t: now };
+    if (!twice) return null;
+    let sx = 0, sy = 0;
+    for (const id of ids) { const e = w.vehicles.get(id) ?? w.responders.get(id)!; sx += e.x; sy += e.y; }
+    return { x: sx / ids.length, y: sy / ids.length };
+  }
+  groupSummary(): { n: number; count: number }[] {
+    const w = this.host.world;
+    return [...this.groups.entries()].map(([n, ids]) => ({ n, count: ids.filter(id => w?.vehicles.has(id) || w?.responders.has(id)).length })).filter(g => g.count > 0).sort((a, b) => a.n - b.n);
+  }
+  /** Brandkraan: tankers and engines of the selection drive to the nearest hydrant and hook up. */
+  cmdHydrant(): void {
+    const w = this.host.world!;
+    const ids = [...new Set([...this.host.selected].map(id => (w.vehicles.has(id) ? id : w.responders.get(id)?.vehicleId ?? id)))];
+    if (w.orderHydrant(ids, null, this.prio)) this.host.audio?.play('order');
+  }
+  cmdExtendHose(): void {
+    const w = this.host.world!;
+    const ids = [...new Set([...this.host.selected].map(id => (w.vehicles.has(id) ? id : w.responders.get(id)?.vehicleId ?? id)))];
+    if (w.orderExtendHose(ids)) this.host.audio?.play('order');
+  }
+  /** Pick a piece of equipment on the selected vehicle(s): the crew gets out and uses it on the nearest valid target. */
+  cmdEquipment(item: string): void {
+    const info = EQUIPMENT[item];
+    if (!info?.ability) return;
+    if (info.ability === 'deploy') { this.cmdDeploy(); return; }
+    const w = this.host.world!;
+    const vids = [...new Set([...this.host.selected].map(id => (w.vehicles.has(id) ? id : w.responders.get(id)?.vehicleId ?? id)))].filter(id => w.vehicles.get(id)?.crew.length);
+    const crew: number[] = [];
+    for (const id of vids) {
+      const v = w.vehicles.get(id)!;
+      if (v.crew.some(c => w.responders.get(c)!.inVehicle)) crew.push(...w.orderDismount([id]));
+      else crew.push(...v.crew);
+    }
+    const doers = crew.filter(id => { const r = w.responders.get(id); return r && w.canDo(r, info.ability as Ability) && w.roleDef(r).abilities.includes(info.ability as Ability); });
+    if (!doers.length) return;
+    w.orderAbility(doers, info.ability as Ability);
+    this.host.selected = new Set(doers);
+    this.host.audio?.play('dismount');
   }
   selectCrew(): void {
     const w = this.host.world!;
@@ -138,7 +201,18 @@ export class Commands {
   leftClick(tx: number, ty: number, additive: boolean): void {
     const w = this.host.world!;
     const hit = pickUnit(w, tx, ty);
-    if (hit !== null) { this.select([hit], additive); return; }
+    if (hit !== null) {
+      const now = performance.now(), dbl = this.lastLeft.id === hit && now - this.lastLeft.t < 400;
+      this.lastLeft = { id: hit, t: now };
+      if (dbl) { // double-click: everything of the same kind (all engines, all paramedics...)
+        const v = w.vehicles.get(hit), r = w.responders.get(hit);
+        const same = v ? [...w.vehicles.values()].filter(o => o.defId === v.defId).map(o => o.id) : r ? [...w.responders.values()].filter(o => !o.inVehicle && o.role === r.role).map(o => o.id) : [hit];
+        this.select(same, additive);
+        return;
+      }
+      this.select([hit], additive);
+      return;
+    }
     const t = w.pick(tx, ty);
     if (t && (t.kind === 'victim' || t.kind === 'suspect' || t.kind === 'building' || t.kind === 'incident')) { this.host.selected.clear(); this.host.inspect = t; return; }
     if (!additive) { this.host.selected.clear(); this.host.inspect = null; }
@@ -152,6 +226,7 @@ export class Commands {
       case 'H': this.cmdReturn(); return true;
       case 'Z': this.cmdHospital(); return true;
       case 'B': this.cmdDeploy(); return true;
+      case 'Y': this.cmdHydrant(); return true;
       case 'ESC': this.host.selected.clear(); this.host.inspect = null; return true;
       default: return false;
     }

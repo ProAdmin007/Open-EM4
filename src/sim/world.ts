@@ -1,4 +1,4 @@
-import { tileHash } from './space';
+import { tileHash, TILE_METERS } from './space';
 import { Rng } from './rng';
 import { findPath, type Vec } from './pathfinding';
 import type {
@@ -1277,7 +1277,7 @@ export class World {
     if (tr.length >= 2 && Math.hypot(r.x - tr[tr.length - 2].x, r.y - tr[tr.length - 2].y) < 0.5) { tr.pop(); return; } // walking back: the hose is pulled in again
     if (Math.hypot(r.x - last.x, r.y - last.y) >= 0.6) tr.push({ x: r.x, y: r.y });
     let len = 0; for (let i = 1; i < tr.length; i++) len += Math.hypot(tr[i].x - tr[i - 1].x, tr[i].y - tr[i - 1].y);
-    if (len > HOSE_LENGTH * 2.5) r.trail = undefined; // somebody wandered far off: the hose is uncoupled and rolled up
+    if (len > this.hoseLength(veh) * 2.5) r.trail = undefined; // somebody wandered far off: the hose is uncoupled and rolled up
   }
 
   private updateResponder(r: Responder, dt: number): void {
@@ -1314,10 +1314,10 @@ export class World {
           if (b && t.type === 'cool' && !b.destroyed) this.emit({ type: 'info', message: `${b.name ?? 'Pand'} is gekoeld` });
           return done();
         }
-        const inRange = rectDist(b, r.x, r.y) <= 2.6 && (!veh || dist(r, veh) <= HOSE_LENGTH);
+        const inRange = rectDist(b, r.x, r.y) <= 2.6 && (!veh || dist(r, veh) <= this.hoseLength(veh));
         if (!inRange) {
           if (!r.path.length) {
-            const ok = this.walkTo(r, (x, y) => this.isWalkable(x, y) && rectDist(b, x + 0.5, y + 0.5) <= 2.2 && (!veh || Math.hypot(x - veh.x, y - veh.y) <= HOSE_LENGTH - 1));
+            const ok = this.walkTo(r, (x, y) => this.isWalkable(x, y) && rectDist(b, x + 0.5, y + 0.5) <= 2.2 && (!veh || Math.hypot(x - veh.x, y - veh.y) <= this.hoseLength(veh) - 1));
             if (!ok) { this.emit({ type: 'warn', message: `${r.name}: geen positie binnen slanglengte` }); return done(); }
           }
           this.stepAlong(r, r.path, role.speed, dt);
@@ -1325,7 +1325,7 @@ export class World {
           return;
         }
         r.path = [];
-        if (veh && dist(r, veh) > HOSE_LENGTH) { this.emit({ type: 'warn', message: `${r.name}: slang te kort, voertuig staat te ver weg` }); return done(); }
+        if (veh && dist(r, veh) > this.hoseLength(veh)) { this.emit({ type: 'warn', message: `${r.name}: slang te kort, voertuig staat te ver weg` }); return done(); }
         t.deploy += dt;
         if (t.deploy >= DEPLOY_TIME) {
           const bonus = (veh && this.vehicleDef(veh).firePowerBonus) || 1;
@@ -2516,6 +2516,62 @@ export class World {
     }
   }
 
+  /** How far (tiles) the crew of this vehicle can pull a hose. */
+  hoseLength(v: Vehicle): number { return v.hoseLen ?? HOSE_LENGTH; }
+  static readonly HOSE_STEP = 8;
+  static readonly HOSE_MAX = 40;
+  static readonly HOSE_COST = 150;
+
+  /** Add a section of hose (the crew lays out more on the next job). Costs money; capped. */
+  orderExtendHose(ids: number[]): number {
+    let n = 0;
+    for (const id of ids) {
+      const v = this.vehicles.get(id);
+      if (!v || !this.vehicleDef(v).equipment.includes('fire_hose')) continue;
+      const cur = this.hoseLength(v);
+      if (cur >= World.HOSE_MAX) { this.emit({ type: 'warn', message: `${v.name} heeft al de maximale slanglengte` }); continue; }
+      if (this.budget < World.HOSE_COST) { this.emit({ type: 'warn', message: `Onvoldoende middelen voor extra slang (€${World.HOSE_COST})` }); continue; }
+      this.budget -= World.HOSE_COST;
+      v.hoseLen = Math.min(World.HOSE_MAX, cur + World.HOSE_STEP);
+      this.emit({ type: 'info', message: `${v.name}: extra slangdeel gekoppeld (${Math.round(v.hoseLen * TILE_METERS)} m)` });
+      n++;
+    }
+    return n;
+  }
+
+  /** The hydrant within a click's reach, if any. */
+  hydrantAt(x: number, y: number, reach = 0.9): Vec | null {
+    let best: Vec | null = null, bd = reach;
+    for (const h of this.hydrants) { const d = Math.hypot(h.x + 0.5 - x, h.y + 0.5 - y); if (d < bd) { bd = d; best = h; } }
+    return best;
+  }
+
+  /** Tanker/engine drives to a hydrant and hooks up (unlimited water). Without a target hydrant the nearest one is used. */
+  orderHydrant(ids: number[], hydrant?: Vec | null, prio: 1 | 2 = 1): number {
+    let n = 0;
+    for (const id of ids) {
+      const v = this.vehicles.get(id);
+      if (!v || !this.vehicleDef(v).tank) continue;
+      if (!this.groundVehicle(v)) { this.emit({ type: 'warn', message: `${v.name}: bemanning staat nog buiten het voertuig` }); continue; }
+      let h = hydrant ?? null;
+      if (!h) { let bd = Infinity; for (const c of this.hydrants) { const d = Math.hypot(c.x + 0.5 - v.x, c.y + 0.5 - v.y); if (d < bd) { bd = d; h = c; } } }
+      if (!h) { this.emit({ type: 'warn', message: 'Geen brandkraan op de kaart' }); continue; }
+      // a stopping place within the hose reach of the hydrant (no junctions), cheapest route first
+      let best: { c: Vec; cost: number } | null = null;
+      for (const c of this.candidateTiles(h.x + 0.5, h.y + 0.5, v, 30, Math.ceil(HYDRANT_RANGE))) {
+        if (Math.hypot(c.x + 0.5 - (h.x + 0.5), c.y + 0.5 - (h.y + 0.5)) > HYDRANT_RANGE - 0.3 || !this.clearStopTile(c.x, c.y)) continue;
+        const p = this.planRoute(v, c);
+        if (!p) continue;
+        const cost = p.length + turnCount(p) * 0.6;
+        if (!best || cost < best.cost) best = { c, cost };
+      }
+      if (!best) { this.emit({ type: 'warn', message: `${v.name}: geen plek bij de brandkraan` }); continue; }
+      v.prio = prio; v.returning = false; v.silent = false; v.patrol = false; v.toHospital = false; v.contraflow = false; v.avoid = [];
+      if (this.routeVehicle(v, best.c)) { n++; this.emit({ type: 'info', message: `${v.name} rijdt naar een brandkraan` }); }
+    }
+    return n;
+  }
+
   orderStop(ids: number[]): void {
     for (const id of ids) {
       const v = this.vehicles.get(id);
@@ -2742,6 +2798,11 @@ export class World {
 
   /** Right-click order: decide what each selected unit does with the thing at (x, y). */
   contextOrder(ids: number[], x: number, y: number, prio: 1 | 2 = 1): void {
+    const hyd = this.hydrantAt(x, y);
+    if (hyd) { // right-click on a hydrant: engines and tankers hook up
+      const tanks = ids.filter(id => { const v = this.vehicles.get(id); return v && this.vehicleDef(v).tank; });
+      if (tanks.length && this.orderHydrant(tanks, hyd, prio)) return;
+    }
     const target = this.pick(x, y);
     const vehicleIds = ids.filter(id => this.vehicles.has(id));
     const respIds = ids.filter(id => this.responders.has(id));

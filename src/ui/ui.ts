@@ -1,5 +1,6 @@
 import type { GameScene } from '../game/scene';
 import { missionBriefing } from '../sim/briefing';
+import { equipmentInfo } from '../game/equipment';
 import { T } from '../game/scene';
 import { DIFFICULTY, World, type WorldOptions } from '../sim/world';
 import type { Ability, Category, Difficulty, GameEvent, Task } from '../sim/types';
@@ -90,7 +91,7 @@ export class UI {
   private bind(): void {
     // pointerdown is used instead of click so periodic re-rendering cannot swallow a click
     document.addEventListener('pointerdown', ev => {
-      const target = (ev.target as HTMLElement).closest<HTMLElement>('[data-act],[data-vid],[data-iid],[data-tab],[data-ability],[data-reinf],[data-backup],[data-grip],[data-dispatch],[data-advice],[data-question]');
+      const target = (ev.target as HTMLElement).closest<HTMLElement>('[data-act],[data-vid],[data-iid],[data-tab],[data-ability],[data-reinf],[data-backup],[data-grip],[data-dispatch],[data-advice],[data-question],[data-equip],[data-group]');
       if (!target || ev.button !== 0) return;
       this.scene.audio?.play('click');
       const s = this.scene, w = s.world;
@@ -112,6 +113,8 @@ export class UI {
       else if (d.ability) s.cmdAbility(d.ability as Ability);
       else if (d.backup) s.cmdBackup(d.backup);
       else if (d.dispatch) s.cmdDispatch(Number(d.dispatch));
+      else if (d.equip) s.cmdEquipment(d.equip);
+      else if (d.group) s.recallGroup(Number(d.group));
       else if (d.question) { if (w.questionCaller(Number(d.question))) s.audio?.play('order'); }
       else if (d.advice) { if (w.adviseCaller(Number(d.advice))) s.audio?.play('order'); }
       else if (d.grip) { w.setGrip(Number(d.grip)); s.audio?.play('order'); }
@@ -147,6 +150,8 @@ export class UI {
       case 'return': s.cmdReturn(); break;
       case 'hospital': s.cmdHospital(); break;
       case 'deploy': s.cmdDeploy(); break;
+      case 'hydrant': s.cmdHydrant(); break;
+      case 'hose': s.cmdExtendHose(); break;
       case 'cool': s.cmdCool(); break;
       case 'patrol': s.cmdPatrol(); break;
       case 'crew': s.selectCrew(); break;
@@ -261,7 +266,7 @@ export class UI {
       }
     } else if (!ids.length) {
       html = `<h3>Geselecteerde eenheid</h3><div class="empty">Niets geselecteerd.</div>` +
-        (this.settings.hints ? `<div class="row">Klik of sleep om te selecteren (Shift = toevoegen). Rechtermuisknop = opdracht. <b>E</b> uitstappen, <b>R</b> instappen, <b>X</b> stop, <b>Spatie</b> pauze, <b>WASD</b>/scroll = camera.</div>` : '');
+        (this.settings.hints ? `<div class="row">Klik of sleep om te selecteren (Shift = toevoegen, dubbelklik = alle van dit type). Rechtermuisknop = opdracht. <b>Ctrl+1-9</b> groep opslaan, <b>1-9</b> groep kiezen (2x = camera). <b>E</b> uitstappen, <b>R</b> instappen, <b>X</b> stop, <b>Y</b> brandkraan, <b>Spatie</b> pauze, <b>F1-F3</b> snelheid, <b>WASD</b>/scroll = camera.</div>` : '');
     } else {
       const vs = ids.map(i => w.vehicles.get(i)).filter(Boolean) as NonNullable<ReturnType<typeof w.vehicles.get>>[];
       const rs = ids.map(i => w.responders.get(i)).filter(Boolean) as NonNullable<ReturnType<typeof w.responders.get>>[];
@@ -269,12 +274,18 @@ export class UI {
         const v = vs[0], def = w.vehicleDef(v);
         const out = v.crew.filter(id => !w.responders.get(id)!.inVehicle).length;
         html = `<div class="name">${esc(v.name)}</div><div class="row">${esc(w.vehicleStatus(v))}${v.state === 'moving' ? ' (max ' + Math.round(def.maxSpeed) + ' km/h)' : ''}${v.lights ? ' · 🚨 sirene aan' : ''} · Bemanning: ${v.crew.length - out}/${v.crew.length} aan boord${v.patients.length ? ' · patiënt aan boord' : ''}</div>` +
-          `<div class="row">Uitrusting: ${def.equipment.map(e => esc(e.replace(/_/g, ' '))).join(', ') || '—'}</div>` +
+          `<div class="equip">${def.equipment.map(e => {
+            const info = equipmentInfo(e), a = info.ability;
+            if (!a) return `<span class="chip" title="${esc(info.tip)}">${info.icon} ${esc(info.label)}</span>`;
+            const ab: Ability = a === 'deploy' ? 'extinguish' : a;
+            const can = v.crew.some(id => { const r = w.responders.get(id)!; return w.roleDef(r).abilities.includes(ab) && (ab !== 'carry' || def.patientCapacity > 0) && !!w.findTarget(r, ab); });
+            return `<button class="chip" data-equip="${e}" ${can ? '' : 'disabled'} title="${esc(info.tip)}${can ? '' : ' (nu geen doel)'}">${info.icon} ${esc(info.label)}</button>`;
+          }).join('') || '—'}</div>` +
           (def.tank ? `<div class="row">💧 Water: ${Math.round(v.water)} / ${def.tank} L${v.hydrant ? ' · aangesloten op brandkraan' : ''}</div><div class="meter"><i class="${v.water / def.tank < 0.25 && !v.hydrant ? 'low' : ''}" style="width:${Math.round((v.water / def.tank) * 100)}%"></i></div>` : '') +
           `<div class="actions"><button data-act="dismount">⬇ Uitstappen (E)</button><button data-act="board">⬆ Instappen (R)</button><button data-act="crew" ${out ? '' : 'disabled'}>👥 Bemanning</button><button data-act="stop">⏹ Stop (X)</button><button data-act="prio" class="${this.scene.prio === 1 ? 'primary' : ''}" title="Prio 1: met sirene en voorrang. Prio 2: gewoon verkeer, geen sirene, stopt voor rood">${this.scene.prio === 1 ? '🚨 Prio 1' : '🚗 Prio 2'}</button></div>` +
           (v.prisoners.length ? `<div class="row">⛓ Aangehouden aan boord: ${v.prisoners.length}</div>` : '') +
           (v.patients.length ? `<div class="row">🛏 Aan boord: ${v.patients.map(pid => { const pv = w.victims.get(pid); return pv ? esc(pv.name) + ' (' + pv.age + ' jr, ' + Math.round(pv.health) + '% · ' + esc(pv.condition) + ')' : ''; }).join('; ')}</div>` : '') +
-          `<div class="actions">${def.equipment.includes('fire_hose') ? '<button data-act="deploy" class="primary" title="Bemanning stapt uit, rolt slangen uit en begint direct te blussen">🧯 Slangen aansluiten & blussen (B)</button><button data-act="cool" title="Bemanning koelt de panden naast de brand, zodat het vuur niet overslaat">❄️ Koelen (K)</button>' : ''}${def.canPatrol ? `<button data-act="patrol" class="${v.patrol ? 'primary' : ''}" title="Rijdt zonder sirene een ronde door de stad en rukt automatisch uit bij een melding">🚓 Patrouilleren (P)</button>` : ''}${def.patientCapacity > 0 ? `<button data-act="hospital" class="${v.patients.length ? 'primary' : ''}" ${v.patients.length ? '' : 'disabled'} title="Rijdt met de patiënt naar het dichtstbijzijnde ziekenhuis">🏥 Naar ziekenhuis (Z)</button>` : ''}${w.prisonerCapacity(v.defId) > 0 ? `<button data-act="hospital" class="${v.prisoners.length ? 'primary' : ''}" ${v.prisoners.length ? '' : 'disabled'} title="Rijdt met de aangehouden verdachten naar het politiebureau">🚔 Naar bureau (Z)</button>` : ''}<button data-act="return">🏠 Terug naar kazerne (H)</button></div>` +
+          `<div class="actions">${def.equipment.includes('fire_hose') ? '<button data-act="deploy" class="primary" title="Bemanning stapt uit, rolt slangen uit en begint direct te blussen">🧯 Slangen aansluiten & blussen (B)</button><button data-act="cool" title="Bemanning koelt de panden naast de brand, zodat het vuur niet overslaat">❄️ Koelen (K)</button>' : ''}${def.tank ? '<button data-act="hydrant" title="Rijdt naar de dichtstbijzijnde brandkraan en sluit aan: onbeperkt water. Rechtsklik op een brandkraan werkt ook.">🔌 Brandkraan (Y)</button>' : ''}${def.equipment.includes('fire_hose') ? `<button data-act="hose" ${w.hoseLength(v) >= 40 ? 'disabled' : ''} title="Extra slangdeel (+36 m) voor €150: de bemanning kan dan verder van het voertuig werken">🧵 Slang ${Math.round(w.hoseLength(v) * 4.5)} m ➕</button>` : ''}${def.canPatrol ? `<button data-act="patrol" class="${v.patrol ? 'primary' : ''}" title="Rijdt zonder sirene een ronde door de stad en rukt automatisch uit bij een melding">🚓 Patrouilleren (P)</button>` : ''}${def.patientCapacity > 0 ? `<button data-act="hospital" class="${v.patients.length ? 'primary' : ''}" ${v.patients.length ? '' : 'disabled'} title="Rijdt met de patiënt naar het dichtstbijzijnde ziekenhuis">🏥 Naar ziekenhuis (Z)</button>` : ''}${w.prisonerCapacity(v.defId) > 0 ? `<button data-act="hospital" class="${v.prisoners.length ? 'primary' : ''}" ${v.prisoners.length ? '' : 'disabled'} title="Rijdt met de aangehouden verdachten naar het politiebureau">🚔 Naar bureau (Z)</button>` : ''}<button data-act="return">🏠 Terug naar kazerne (H)</button></div>` +
           (def.callable?.length ? `<div class="actions"><span class="help">📞 Versterking inroepen:</span>${def.callable.map(c => `<button data-backup="${esc(c)}" title="Het dichtstbijzijnde vrije voertuig rijdt naar jou toe">${esc(w.content.vehicles[c]?.name ?? c)}</button>`).join('')}</div>` : '') +
           `<div class="row">Rechtermuisknop op de kaart = rijden, dubbel rechtsklikken op het voertuig = iedereen uitstappen. Op een ziekenhuis = patiënt afleveren. <b>Ctrl + slepen</b> draait de camera.</div>`;
       } else if (rs.length && !vs.length) {
@@ -295,6 +306,8 @@ export class UI {
         html = `<div class="name">${ids.length} eenheden geselecteerd</div><div class="actions"><button data-act="dismount">⬇ Uitstappen</button><button data-act="board">⬆ Instappen</button><button data-act="return">🏠 Terug naar kazerne</button><button data-act="stop">⏹ Stop</button></div>`;
       }
     }
+    const groups = this.scene.groupSummary();
+    if (groups.length) html += `<div class="groups"><span class="help">Groepen:</span>${groups.map(g => `<button class="chip" data-group="${g.n}" title="Groep ${g.n}: ${g.count} eenheden (twee keer klikken = camera)">${g.n} · ${g.count}</button>`).join('')}</div>`;
     this.setHtml('unit-panel', html);
   }
 

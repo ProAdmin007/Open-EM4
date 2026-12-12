@@ -104,3 +104,9 @@ button.primary:hover { background: #d32f2f; }
 .brief small { color: var(--dim); }
 
 .inc .call { font-style: italic; color: #cfd8dc; }
+
+#unit-panel .equip, #unit-panel .groups { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; align-items: center; }
+#unit-panel .chip { font-size: 12px; padding: 3px 7px; border-radius: 12px; background: #243044; border: 1px solid #38465f; color: var(--fg, #e8ecf3); white-space: nowrap; }
+#unit-panel button.chip { cursor: pointer; }
+#unit-panel button.chip:hover:not([disabled]) { background: #2f4468; }
+#unit-panel button.chip[disabled] { opacity: .45; cursor: default; }

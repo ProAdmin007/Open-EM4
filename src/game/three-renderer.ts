@@ -156,6 +156,7 @@ export class Three3DRenderer implements GameRenderer {
   private yaw = Math.PI * 0.78;
   private pitch = 0.95;
   private ctrlDown = false;
+  private mouse = { x: 0, y: 0, inside: false };
   private world: World | null = null;
   private commands: Commands;
   private groundMesh: THREE.Group | null = null;
@@ -429,6 +430,12 @@ export class Three3DRenderer implements GameRenderer {
     } else {
       if (U) { this.target.addScaledVector(fwd, -sp); moved = true; } if (D) { this.target.addScaledVector(fwd, sp); moved = true; }
       if (L) { this.target.addScaledVector(right, -sp); moved = true; } if (Rr) { this.target.addScaledVector(right, sp); moved = true; }
+    }
+    // edge scrolling (setting): the mouse at the border of the view pans the camera
+    if (this.host.edgeScroll && this.mouse.inside && !this.pointer.dragging && !this.pointer.rotating) {
+      const m = 14, W = this.canvas.clientWidth, H = this.canvas.clientHeight, p = this.mouse;
+      if (p.x < m) { this.target.addScaledVector(right, -sp); moved = true; } else if (p.x > W - m) { this.target.addScaledVector(right, sp); moved = true; }
+      if (p.y < m) { this.target.addScaledVector(fwd, -sp); moved = true; } else if (p.y > H - m) { this.target.addScaledVector(fwd, sp); moved = true; }
     }
     if (moved || this.pointer.rotating) this.updateCamera();
   }
@@ -1424,7 +1431,9 @@ export class Three3DRenderer implements GameRenderer {
         this.canvas.setPointerCapture(e.pointerId);
       }
     });
+    this.canvas.addEventListener('pointerleave', () => { this.mouse.inside = false; });
     this.canvas.addEventListener('pointermove', e => {
+      this.mouse.x = e.offsetX; this.mouse.y = e.offsetY; this.mouse.inside = true;
       if (this.pointer.rotating) {
         this.yaw -= (e.clientX - this.pointer.lastX) * 0.006; this.pointer.lastX = e.clientX;
         this.pitch = Math.max(0.3, Math.min(1.4, this.pitch + (e.clientY - this.pointer.lastY) * 0.004)); this.pointer.lastY = e.clientY;

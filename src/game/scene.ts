@@ -80,6 +80,7 @@ export class GameScene extends Phaser.Scene {
   selected = new Set<number>();
   inspect: OrderTarget | null = null;
   edgeScroll = false;
+  groups = new Map<number, number[]>();
   private listeners: ((e: GameEvent) => void)[] = [];
   private acc = 0;
   private alpha = 1;
@@ -220,6 +221,16 @@ export class GameScene extends Phaser.Scene {
   cmdStop(): void {
     this.commands.cmdStop();
   }
+  cmdHydrant(): void { this.commands.cmdHydrant(); }
+  cmdExtendHose(): void { this.commands.cmdExtendHose(); }
+  cmdEquipment(item: string): void { this.commands.cmdEquipment(item); }
+  groupSummary(): { n: number; count: number }[] { return this.commands.groupSummary(); }
+  setGroup(n: number): void { this.commands.setGroup(n); }
+  /** Recall a control group (digit key or HUD chip); asking twice quickly centres the camera on it. */
+  recallGroup(n: number): void {
+    const at = this.commands.recallGroup(n);
+    if (at) this.centerOn(at.x, at.y);
+  }
   cmdAbility(a: Ability): void {
     this.commands.cmdAbility(a);
   }
@@ -297,9 +308,21 @@ export class GameScene extends Phaser.Scene {
     kd('K', () => this.cmdCool());
     kd('P', () => this.cmdPatrol());
     kd('ESC', () => { this.selected.clear(); this.inspect = null; });
-    kd('ONE', () => this.setSpeed(1));
-    kd('TWO', () => this.setSpeed(2));
-    kd('THREE', () => this.setSpeed(4));
+    kd('F1', () => this.setSpeed(1));
+    kd('F2', () => this.setSpeed(2));
+    kd('F3', () => this.setSpeed(4));
+    kd('Y', () => this.commands.cmdHydrant());
+    // control groups, as in Emergency 4: Ctrl (or Alt) + 1-9 stores the selection, 1-9 recalls it, twice quickly centres the camera on it
+    this.input.keyboard!.on('keydown', (ev: KeyboardEvent) => {
+      if (this.state !== 'playing' || !this.world) return;
+      if (['INPUT', 'SELECT', 'TEXTAREA'].includes((ev.target as HTMLElement)?.tagName)) return;
+      const m = /^(?:Digit|Numpad)([1-9])$/.exec(ev.code);
+      if (!m) return;
+      const n = Number(m[1]);
+      if (ev.ctrlKey || ev.altKey || ev.metaKey) { ev.preventDefault(); this.commands.setGroup(n); return; }
+      if (ev.shiftKey) return;
+      this.recallGroup(n);
+    });
     kd('F', () => {
       const id = [...this.selected][0];
       const e = this.world!.vehicles.get(id) ?? this.world!.responders.get(id);

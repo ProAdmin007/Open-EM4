@@ -20,7 +20,7 @@ export interface Settings {
   voiceRate: number;
   voiceName: string;
 }
-export const DEFAULT_SETTINGS: Settings = { edgeScroll: false, defaultSpeed: 1, hints: true, difficulty: 'normal', seed: '2006', volume: 0.6, muted: false, mapId: 'default_city', viewMode: '3d', voice: true, mix: { sirens: 1, fire: 1, ambient: 1, effects: 1, voice: 1, heartbeat: 1 }, voiceRate: 1.08, voiceName: '' };
+export const DEFAULT_SETTINGS: Settings = { edgeScroll: true, defaultSpeed: 1, hints: true, difficulty: 'normal', seed: '2006', volume: 0.6, muted: false, mapId: 'default_city', viewMode: '3d', voice: true, mix: { sirens: 1, fire: 1, ambient: 1, effects: 1, voice: 1, heartbeat: 1 }, voiceRate: 1.08, voiceName: '' };
 
 const K_SETTINGS = 'openrescue.settings', K_SAVE = 'openrescue.save', K_MODS = 'openrescue.mods';
 

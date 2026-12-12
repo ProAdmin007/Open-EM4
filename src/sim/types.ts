@@ -165,6 +165,8 @@ export interface Vehicle extends Entity {
   /** Water left in the tank (litres) and whether the vehicle is hooked up to a hydrant (unlimited water). */
   water: number;
   hydrant: boolean;
+  /** hose length in tiles the crew can pull away from this vehicle (default 16; the player can add sections) */
+  hoseLen?: number;
   crew: number[];
   patients: number[];
   lights: boolean;
