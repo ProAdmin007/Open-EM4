@@ -649,7 +649,7 @@ export class World {
     for (let j = y0 - 12; j <= y0 + 12; j++) for (let i = x0 - 12; i <= x0 + 12; i++) {
       if (!this.isWalkable(i, j) || this.isRoad(i, j) || this.isParking(i, j)) continue;
       let open = true;
-      for (let dj = -1; dj <= 1 && open; dj++) for (let di = -1; di <= 1; di++) if (!this.isWalkable(i + di, j + dj) || this.isRoad(i + di, j + dj)) { open = false; break; }
+      for (let dj = -1; dj <= 1 && open; dj++) for (let di = -1; di <= 1; di++) if (!this.isWalkable(i + di, j + dj) || this.isRoad(i + di, j + dj) || this.tiles[(j + dj) * this.w + (i + di)] === TILE_TREE) { open = false; break; }
       if (!open) continue;
       if ([...this.vehicles.values()].some(o => o !== v && Math.hypot(o.x - (i + 0.5), o.y - (j + 0.5)) < 3.2)) continue;
       if (this.incidentNear(i + 0.5, j + 0.5, 1.5)) continue;

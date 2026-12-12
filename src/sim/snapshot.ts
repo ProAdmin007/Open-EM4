@@ -143,7 +143,7 @@ export function createSnapshot(world: World, alpha = 1): RenderSnapshot {
     snap.vehicles.push({
       id: v.id, model: modelId('vehicle', v.defId, def.model), category: v.category, x, y, position: tileToWorld3D(x, y), heading: v.angle, yaw: headingToYaw(v.angle),
       size: vehicleDimensions(def), lights: v.lights, moving: v.path.length > 0, air: !!def.flying && v.path.length > 0, heli: !!def.flying, flood: v.defId === 'light_unit' && !v.path.length && !v.returning && world.isNight,
-      water: v.water, tank: def.tank ?? 0, hydrant: v.hydrant, aerial: aerial.get(v.id) ?? null, cargo: v.cargo, open: loading.has(v.id),
+      water: v.water, tank: def.tank ?? 0, hydrant: v.hydrant && !world.isParking(Math.floor(v.x), Math.floor(v.y)), aerial: aerial.get(v.id) ?? null, cargo: v.cargo, open: loading.has(v.id),
     });
   }
   for (const r of world.responders.values()) {

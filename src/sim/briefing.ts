@@ -21,7 +21,7 @@ export function missionBriefing(content: Content, m: MissionDef): Briefing {
     return { at: e.at, name: def?.name ?? e.def, severity: e.severity ?? 1, services: (def?.requires ?? []).map(c => SERVICE_NL[c] ?? c) };
   });
   const services = [...new Set(incoming.flatMap(i => i.services))];
-  const objectives = [`Los alle ${incoming.length} melding${incoming.length === 1 ? '' : 'en'} op.`];
+  const objectives = [incoming.length === 1 ? 'Los de melding op.' : `Los alle ${incoming.length} meldingen op.`];
   objectives.push(m.allowedFailures === 0 ? 'Er mag geen enkele melding verloren gaan.' : `Maximaal ${m.allowedFailures} verloren melding${m.allowedFailures === 1 ? '' : 'en'}.`);
   const tips: string[] = [];
   if (incoming.some(i => i.severity >= 2)) tips.push('Een melding met hogere ernst escaleert sneller: stuur direct genoeg eenheden en gebruik GRIP bij een grote melding.');

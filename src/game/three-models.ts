@@ -526,7 +526,9 @@ function buildHelicopter(spec: Spec, L: number, W: number, H: number): { group: 
   const hub = box(g, 0.3, 0.3, 0.3, dark, L * 0.1, py + ph / 2 + 0.55, 0);
   box(g, 0.14, 0.4, 0.14, dark, L * 0.1, py + ph / 2 + 0.3, 0); // mast
   const main = new THREE.Group(); main.position.copy(hub.position); g.add(main);
-  for (let i = 0; i < 4; i++) { const b = box(main, L * 0.9, 0.04, 0.22, dark, 0, 0.18, 0); b.rotation.y = (i * Math.PI) / 2 + 0.2; b.position.set(0, 0.18, 0); b.geometry = b.geometry.clone(); b.geometry.translate(L * 0.45, 0, 0); }
+  for (let i = 0; i < 4; i++) { const b = box(main, L * 0.46, 0.04, 0.22, dark, 0, 0.18, 0); b.rotation.y = (i * Math.PI) / 2 + 0.2; b.position.set(0, 0.18, 0); b.geometry = b.geometry.clone(); b.geometry.translate(L * 0.23, 0, 0); }
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(L * 0.46, 28), new THREE.MeshBasicMaterial({ color: 0x20242a, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false })); // the blur of the spinning blades
+  disc.rotation.x = -Math.PI / 2; disc.position.copy(hub.position); disc.position.y += 0.2; g.add(disc);
   const tail = new THREE.Group(); tail.position.set(-L * 0.5, py + 0.9, W * 0.2); g.add(tail);
   for (let i = 0; i < 2; i++) { const b = box(tail, 0.05, 1.7, 0.16, dark, 0, 0, 0); b.rotation.z = (i * Math.PI) / 2; }
   parts.rotors!.push(main, tail);
