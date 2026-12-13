@@ -99,11 +99,11 @@ for (const difficulty of ['normal', 'hard'] as const) for (let seed = 1; seed <=
       }
       if (p && p.moving && !moving && !w.isParking(Math.floor(v.x), Math.floor(v.y)) && !w.vehicleDef(v).flying) { // a vehicle that just stopped on the road: where, and why?
         const tx = Math.floor(v.x), ty = Math.floor(v.y), bad = !(w as any).clearStopTile(tx, ty);
-        const k = `${bad ? 'BAD' : 'ok'} ret=${v.returning} silent=${v.silent} hosp=${v.toHospital} blocked=${v.blocked > 0 ? 'y' : 'n'}`;
+        const k = `${(w as any).isBay?.(tx, ty) ? "bay" : bad ? "BAD" : "ok"} ret=${v.returning} silent=${v.silent} hosp=${v.toHospital} blocked=${v.blocked > 0 ? 'y' : 'n'}`;
         stopKinds[k] = (stopKinds[k] ?? 0) + 1;
         if (bad && stopNotes.length < 12) stopNotes.push(`${ctx} t=${w.time.toFixed(0)} ${def.id}#${v.id} at ${v.x.toFixed(1)},${v.y.toFixed(1)} jam=${((w as any).jam.get(v.id) ?? 0).toFixed(0)} ${k}`);
       }
-      if (moving && !w.isRoad(Math.floor(v.x), Math.floor(v.y)) && !w.isParking(Math.floor(v.x), Math.floor(v.y))) { tot.offroad++; if (tot.offroad < 6) note(`${ctx} t=${w.time.toFixed(1)} ${def.id}#${v.id} off the road at ${v.x.toFixed(1)},${v.y.toFixed(1)}`); }
+      if (moving && !w.isRoad(Math.floor(v.x), Math.floor(v.y)) && !w.isParking(Math.floor(v.x), Math.floor(v.y)) && !(w as any).isBay?.(Math.floor(v.x), Math.floor(v.y))) { tot.offroad++; if (tot.offroad < 6) note(`${ctx} t=${w.time.toFixed(1)} ${def.id}#${v.id} off the road at ${v.x.toFixed(1)},${v.y.toFixed(1)}`); }
       // trips: from the moment a path appears until it is empty
       const tr = trip.get(v.id);
       if (moving && !tr && v.dest) trip.set(v.id, { t0: w.time, len: v.path.length, from: `${v.x.toFixed(0)},${v.y.toFixed(0)}` });

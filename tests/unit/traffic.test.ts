@@ -63,7 +63,7 @@ describe('lanes', () => {
     let prev = { x: Math.floor(v.x), y: Math.floor(v.y) };
     for (const t of v.path) {
       const ln = w.laneAt(prev.x, prev.y);
-      if (ln && !w.isParking(t.x, t.y)) {
+      if (ln && !w.isParking(t.x, t.y) && !w.isBay(t.x, t.y)) { // (the last step into a lay-by next to the lane is sideways)
         const step = [t.x - prev.x, t.y - prev.y];
         const uturn = (() => { const lb = w.laneAt(t.x, t.y); return !!lb && lb.x === -ln.x && lb.y === -ln.y && step[0] * ln.x + step[1] * ln.y === 0; })();
         if (!uturn) expect(step).toEqual([ln.x, ln.y]); // lanes are followed, except for a U-turn into the opposite lane
@@ -300,7 +300,7 @@ describe('overtaking', () => {
     }
     expect(usedOpposite).toBe(true);
     expect(amb.x).toBeGreaterThan(r.x + 12);
-    expect(Math.floor(amb.y)).toBe(r.y + 1); // back in its own lane
+    expect(Math.floor(amb.y) === r.y + 1 || w.isBay(Math.floor(amb.x), Math.floor(amb.y))).toBe(true); // back in its own lane (or parked in the lay-by next to it)
     expect(minGap).toBeGreaterThan(0.9); // never through the other vehicle
   });
 });

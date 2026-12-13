@@ -273,6 +273,33 @@ export class World {
   isDrivable = (x: number, y: number): boolean => (this.isRoad(x, y) || this.isParking(x, y)) && !this.obstacles.has(key(x, y));
   /** Tiles civilians may use: public roads only. */
   isCivDrivable = (x: number, y: number): boolean => this.isRoad(x, y) && !this.obstacles.has(key(x, y));
+  private bayCache = new Map<number, number>();
+  /**
+   * A lay-by: open ground right next to the kerb of a quiet lane tile (not in or beside a junction, grass on both sides along the road,
+   * no hydrant). Working vehicles park here instead of in the lane. Returns the lane tile that serves it, or -1.
+   */
+  private bayRoad(x: number, y: number): number {
+    const k = key(x, y);
+    const hit = this.bayCache.get(k);
+    if (hit !== undefined) return hit;
+    let res = -1;
+    if (this.inBounds(x, y) && this.tiles[y * this.w + x] === TILE_GRASS && !this.obstacles.has(k)) {
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const rx = x + dx, ry = y + dy;
+        if (!this.isRoad(rx, ry) || !this.clearStopTile(rx, ry)) continue;
+        const lane = this.laneAt(rx, ry);
+        if (!lane || -lane.y !== -dx || lane.x !== -dy) continue; // this must be the kerb (right-hand) side of that lane
+        const ax = Math.abs(lane.x), ay = Math.abs(lane.y); // the tiles along the road next to the bay must be open too: the vehicle is as long as the tile
+        const open = (i: number, j: number) => this.inBounds(i, j) && this.tiles[j * this.w + i] === TILE_GRASS;
+        if (!open(x + ax, y + ay) || !open(x - ax, y - ay)) continue;
+        if (this.hydrants.some(h => h.x === x && h.y === y)) continue;
+        res = ry * this.w + rx; break;
+      }
+    }
+    this.bayCache.set(k, res);
+    return res;
+  }
+  isBay(x: number, y: number): boolean { return this.bayRoad(x, y) >= 0; }
   laneAt(x: number, y: number): Vec | null {
     return this.inBounds(x, y) ? LANES[this.lane[y * this.w + x]] : null;
   }
@@ -549,7 +576,8 @@ export class World {
       const tx = Math.floor(px), ty = Math.floor(py);
       set.add(key(tx, ty));
       if (parked && this.isParking(tx, ty)) continue;
-      const lane = this.laneAt(tx, ty);
+      const br = this.isBay(tx, ty) ? this.bayRoad(tx, ty) : -1; // a vehicle in a lay-by also takes the neighbouring bays along the road
+      const lane = br >= 0 ? this.laneAt(br % this.w, (br / this.w) | 0) : this.laneAt(tx, ty);
       if (!lane) continue;
       const reach = (this.vehicleDef(o).length + mine) / 2 + 0.1;
       for (let k = 1; k <= Math.ceil(reach); k++) for (const sgn of [-1, 1]) {
@@ -572,26 +600,42 @@ export class World {
 
   /** The route a vehicle would take to `dest` (not assigned): lane-compliant, with a U-turn when that saves a long detour. */
   planRoute(v: Vehicle, dest: Vec, avoid: number[] = v.avoid): Vec[] | null {
-    if (this.vehicleDef(v).flying) return [{ x: dest.x, y: dest.y }];
+    const flying = this.vehicleDef(v).flying;
+    if (flying) return [{ x: dest.x, y: dest.y }];
     const idle = this.idleTiles(v);
     const skip = new Set(avoid);
     // a stopped vehicle in a lane can be overtaken through the opposite lane, so lane tiles stay routable (parking spots and junctions do not)
-    const passable = (x: number, y: number) => this.isDrivable(x, y) && (!idle.has(key(x, y)) || (this.laneAt(x, y) !== null && !this.isIntersection(x, y))) && !skip.has(key(x, y)) && !(x === dest.x && y === dest.y && idle.has(key(x, y)));
+    const road = (x: number, y: number) => this.isDrivable(x, y) && (!idle.has(key(x, y)) || (this.laneAt(x, y) !== null && !this.isIntersection(x, y))) && !skip.has(key(x, y)) && !(x === dest.x && y === dest.y && idle.has(key(x, y)));
+    // a lay-by is only ever the end (or the start) of a route, entered from and left onto its own lane tile
+    const destBay = !flying && this.isBay(dest.x, dest.y) && !idle.has(key(dest.x, dest.y));
+    const passable = (x: number, y: number) => road(x, y) || (destBay && x === dest.x && y === dest.y);
+    const bayEdge = (ax: number, ay: number, bx: number, by: number): boolean | null => {
+      const bb = this.isBay(bx, by), ab = this.isBay(ax, ay);
+      if (bb) return bx === dest.x && by === dest.y && this.bayRoad(bx, by) === ay * this.w + ax;
+      if (ab) return this.bayRoad(ax, ay) === by * this.w + bx;
+      return null;
+    };
     const start = { x: Math.floor(v.x), y: Math.floor(v.y) };
     // every vehicle may turn around anywhere on the street (a U-turn into the opposite lane), so routes are the shortest ones
     // ...but not into a spot where another vehicle stands (or its length reaches): turning around there would be physically impossible
     const uturnEdge = (ax: number, ay: number, bx: number, by: number): boolean => this.laneUturnOk(ax, ay, bx, by) && (this.laneEdgeOk(ax, ay, bx, by) || !idle.has(key(bx, by)));
-    const turning = findPath(this.w, this.h, start, dest, passable, { edge: v.contraflow ? this.bayEdgeOk : uturnEdge });
-    return turning ?? findPath(this.w, this.h, start, dest, passable, { edge: this.laneEdgeOk });
+    const wrap = (base: (ax: number, ay: number, bx: number, by: number) => boolean) => (ax: number, ay: number, bx: number, by: number) => bayEdge(ax, ay, bx, by) ?? base(ax, ay, bx, by);
+    const turning = findPath(this.w, this.h, start, dest, passable, { edge: wrap(v.contraflow ? this.bayEdgeOk : uturnEdge) });
+    return turning ?? findPath(this.w, this.h, start, dest, passable, { edge: wrap(this.laneEdgeOk) });
   }
 
   /** Nearest drivable tiles to a point that are not blocked by an obstacle or a parked vehicle, best first. */
-  candidateTiles(x: number, y: number, self: Vehicle | null, count = 8, maxR = 14): Vec[] {
+  candidateTiles(x: number, y: number, self: Vehicle | null, count = 8, maxR = 14, bays = false): Vec[] {
     const idle = self ? this.idleTiles(self) : new Set<number>();
     const out: { t: Vec; d: number }[] = [];
     const x0 = Math.floor(x), y0 = Math.floor(y);
     for (let j = y0 - maxR; j <= y0 + maxR; j++) {
       for (let i = x0 - maxR; i <= x0 + maxR; i++) {
+        if (bays && this.isBay(i, j)) {
+          const r = this.bayRoad(i, j);
+          if (!idle.has(key(i, j)) && !idle.has(key(r % this.w, (r / this.w) | 0))) out.push({ t: { x: i, y: j }, d: Math.hypot(i + 0.5 - x, j + 0.5 - y) });
+          continue;
+        }
         if (!this.isDrivable(i, j) || idle.has(key(i, j))) continue;
         out.push({ t: { x: i, y: j }, d: Math.hypot(i + 0.5 - x, j + 0.5 - y) + (this.clearStopTile(i, j) ? 0 : 6) });
       }
@@ -611,8 +655,9 @@ export class World {
    */
   private settleVehicle(v: Vehicle, dt: number): void {
     const tx = Math.floor(v.x), ty = Math.floor(v.y);
-    if (!this.isRoad(tx, ty)) return;
-    const lane = this.laneAt(tx, ty);
+    const bayR = this.isBay(tx, ty) ? this.bayRoad(tx, ty) : -1;
+    if (!this.isRoad(tx, ty) && bayR < 0) return;
+    const lane = bayR >= 0 ? this.laneAt(bayR % this.w, (bayR / this.w) | 0) : this.laneAt(tx, ty);
     let axis: number;
     if (lane) axis = Math.atan2(lane.y, lane.x);
     else axis = this.isRoad(tx - 1, ty) || this.isRoad(tx + 1, ty) ? 0 : Math.PI / 2;
@@ -628,7 +673,7 @@ export class World {
     // glide to the middle of the lane
     // a parked vehicle pulls over to the kerb (right-hand side) so the lane stays passable
     let cx = tx + 0.5, cy = ty + 0.5;
-    if (lane && !this.isIntersection(tx, ty) && !v.path.length) {
+    if (bayR < 0 && lane && !this.isIntersection(tx, ty) && !v.path.length) {
       const rx = -lane.y, ry = lane.x; // right of the direction of travel
       if (!this.isRoad(tx + rx, ty + ry) && Math.abs(Math.cos(v.angle) * lane.x + Math.sin(v.angle) * lane.y) > 0.9) { cx += rx * 0.2; cy += ry * 0.2; }
     }
@@ -666,10 +711,10 @@ export class World {
     if (this.vehicleDef(v).flying) { const l = this.landingSpot(v, x, y); return l ? this.routeVehicle(v, l) : false; }
     // compare the real routes to the best few stopping places: the cheapest one wins, not just the nearest tile
     let best: { c: Vec; cost: number } | null = null;
-    for (const c of this.candidateTiles(x, y, v, 18, 14)) {
+    for (const c of this.candidateTiles(x, y, v, 18, 14, true)) {
       const p = this.planRoute(v, c);
       if (!p) continue;
-      const cost = p.length + Math.hypot(c.x + 0.5 - x, c.y + 0.5 - y) * 1.5 + (this.clearStopTile(c.x, c.y) ? 0 : 60) + turnCount(p) * 0.6; // never park in a junction when there is any other way
+      const cost = p.length + Math.hypot(c.x + 0.5 - x, c.y + 0.5 - y) * 1.5 + (this.clearStopTile(c.x, c.y) ? 0 : 60) + (this.isRoad(c.x, c.y) ? 5 : 0) + turnCount(p) * 0.6; // never park in a junction when there is any other way
       if (!best || cost < best.cost) best = { c, cost };
     }
     return best ? this.routeVehicle(v, best.c) : false;
@@ -831,6 +876,10 @@ export class World {
       } else if (sideStep) {
         const sign = Math.sign(la!.x * uy - la!.y * ux) || 1;
         v.angle = Math.atan2(la!.y, la!.x) + sign * Math.PI * Math.min(1, Math.max(0, 1 - (d - step)));
+      } else if (this.isBay(Math.floor(v.x), Math.floor(v.y)) || this.isBay(v.path[0].x, v.path[0].y)) {
+        // sliding in or out of a lay-by: the vehicle stays parallel to the road (it never sticks its nose or tail into the lane)
+        const bl = this.laneAt(...(this.isBay(v.path[0].x, v.path[0].y) ? [Math.floor(v.x), Math.floor(v.y)] : [v.path[0].x, v.path[0].y]) as [number, number]);
+        if (bl) { const ax = Math.atan2(bl.y, bl.x); const d1 = Math.atan2(Math.sin(ax - v.angle), Math.cos(ax - v.angle)); v.angle = Math.abs(d1) <= Math.PI / 2 ? ax : ax + Math.PI; }
       } else v.angle = Math.atan2(uy, ux);
       v.x += ux * step; v.y += uy * step;
       budget -= step;
@@ -1319,6 +1368,7 @@ export class World {
           if (!r.path.length) {
             const ok = this.walkTo(r, (x, y) => this.isWalkable(x, y) && rectDist(b, x + 0.5, y + 0.5) <= 2.2 && (!veh || Math.hypot(x - veh.x, y - veh.y) <= this.hoseLength(veh) - 1));
             if (!ok) { this.emit({ type: 'warn', message: `${r.name}: geen positie binnen slanglengte` }); return done(); }
+            if (!r.path.length) r.path = [{ x: Math.floor(r.x), y: Math.floor(r.y) }]; // the right tile already, but not yet in the middle of it: step to the centre
           }
           this.stepAlong(r, r.path, role.speed, dt);
           t.deploy = 0;
