@@ -25,12 +25,14 @@ const pairKinds: Record<string, number> = {};
 const pairDur: Record<string, number> = {};
 const blockKinds: Record<string, number> = {};
 const blockSpots: Record<string, number> = {};
+const stopKinds: Record<string, number> = {}; const stopNotes: string[] = [];
 const tripTimes: { ratio: number; desc: string }[] = [];
 
 for (const difficulty of ['normal', 'hard'] as const) for (let seed = 1; seed <= seeds; seed++) {
   const ctx = `${difficulty}/${seed}`;
+  if (process.env.TQ_ONLY && process.env.TQ_ONLY !== ctx) continue;
   const w = World.create(content, { seed, difficulty, freeplay: true, traffic: true });
-  const prev = new Map<number, { x: number; y: number; a: number; s: number }>();
+  const prev = new Map<number, { x: number; y: number; a: number; s: number; moving?: boolean }>();
   const trip = new Map<number, { t0: number; len: number; from: string }>();
   const seen = new Set<number>(); let eventsSeen = 0;
   const orig = (w as any).onBlocked.bind(w);
@@ -86,7 +88,7 @@ for (const difficulty of ['normal', 'hard'] as const) for (let seed = 1; seed <=
         if (da > 1.2 && d > 0.01) { tot.angleJumps++; if (da > 2.5) note(`${ctx} t=${w.time.toFixed(1)} ${def.id}#${v.id} turned ${da.toFixed(1)} rad in one tick`); }
         if (Math.abs(v.speedNow - p.s) > 1.2) tot.jerk++;
       }
-      prev.set(v.id, { x: v.x, y: v.y, a: v.angle, s: v.speedNow });
+      prev.set(v.id, { x: v.x, y: v.y, a: v.angle, s: v.speedNow, moving });
       if (moving && v.lights && v.speedNow < 2.2 && !w.isIntersection(Math.floor(v.x), Math.floor(v.y))) { // siren on, crawling: who is ahead?
         const ux = Math.cos(v.angle), uy = Math.sin(v.angle);
         const lead = w.civilians.find(c => { const dx = c.x - v.x, dy = c.y - v.y, al = dx * ux + dy * uy, la = Math.abs(dx * uy - dy * ux); return al > 0.3 && al < 3.2 && la < 0.7; });
@@ -94,6 +96,12 @@ for (const difficulty of ['normal', 'hard'] as const) for (let seed = 1; seed <=
         const key = lead ? `behind civ ${lead.type} moving=${lead.v > 0.3}` : lv ? `behind vehicle moving=${lv.speedNow > 0.3}` : w.isParking(Math.floor(v.x), Math.floor(v.y)) ? 'leaving parking' : 'free road (corner/accel)';
         crawl[key] = (crawl[key] ?? 0) + SIM_DT;
         if (lead) { const np = (w as any).overtakePath(v.x, v.y, v.path, v.id, 4); const r = np ? 'could overtake (K4)' : (globalThis as any).__ot + (w.time < v.passUntil ? ' [passUntil]' : '') + (v.path.length < 5 ? ' [path<5]' : ''); otReasons[r] = (otReasons[r] ?? 0) + SIM_DT; }
+      }
+      if (p && p.moving && !moving && !w.isParking(Math.floor(v.x), Math.floor(v.y)) && !w.vehicleDef(v).flying) { // a vehicle that just stopped on the road: where, and why?
+        const tx = Math.floor(v.x), ty = Math.floor(v.y), bad = !(w as any).clearStopTile(tx, ty);
+        const k = `${bad ? 'BAD' : 'ok'} ret=${v.returning} silent=${v.silent} hosp=${v.toHospital} blocked=${v.blocked > 0 ? 'y' : 'n'}`;
+        stopKinds[k] = (stopKinds[k] ?? 0) + 1;
+        if (bad && stopNotes.length < 12) stopNotes.push(`${ctx} t=${w.time.toFixed(0)} ${def.id}#${v.id} at ${v.x.toFixed(1)},${v.y.toFixed(1)} jam=${((w as any).jam.get(v.id) ?? 0).toFixed(0)} ${k}`);
       }
       if (moving && !w.isRoad(Math.floor(v.x), Math.floor(v.y)) && !w.isParking(Math.floor(v.x), Math.floor(v.y))) { tot.offroad++; if (tot.offroad < 6) note(`${ctx} t=${w.time.toFixed(1)} ${def.id}#${v.id} off the road at ${v.x.toFixed(1)},${v.y.toFixed(1)}`); }
       // trips: from the moment a path appears until it is empty
@@ -133,3 +141,6 @@ console.log('longest overlaps (s)', JSON.stringify(Object.entries(pairDur).sort(
 console.log('overtake after >3 s behind a stopped car:', JSON.stringify(Object.fromEntries(Object.entries(otReasons).map(([k, v]) => [k, Math.round(v)]))));
 
 console.log('siren vehicles crawling (<2.2 tiles/s), seconds by situation:', JSON.stringify(Object.fromEntries(Object.entries(crawl).map(([k, v]) => [k, Math.round(v)]))));
+
+console.log('stops on the road', JSON.stringify(stopKinds));
+for (const n of stopNotes) console.log('  stop', n);
