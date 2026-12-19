@@ -106,6 +106,7 @@ function obbOverlap(a: Obb, b: Obb): boolean {
   return true;
 }
 const halfWidth = (length: number) => (length < 1.2 ? 0.22 : 0.36);
+const PULL_OFF = 0.66; // tiles sideways from the lane centre: half on the pavement, clear of a fire engine in the lane
 const CAR_LEN = 1.4, CAR_HW = 0.36;
 const rectDist = (b: Building, x: number, y: number) =>
   Math.hypot(Math.max(b.x - x, 0, x - (b.x + b.w)), Math.max(b.y - y, 0, y - (b.y + b.h)));
@@ -950,7 +951,7 @@ export class World {
   private slowAhead(v: Vehicle, lane: Vec): boolean {
     const mine = v.speedNow;
     const ahead = (x: number, y: number) => { const rx = x - v.x, ry = y - v.y; const along = rx * lane.x + ry * lane.y, lat = Math.abs(rx * lane.y - ry * lane.x); return along > 0.6 && along < 3.2 && lat < 0.65; };
-    for (const c of this.civilians) if (ahead(c.x, c.y) && c.v < Math.max(1.2, mine * 0.8)) return true;
+    for (const c of this.civilians) if (!c.aside && ahead(c.x, c.y) && c.v < Math.max(1.2, mine * 0.8)) return true;
     return false;
   }
 
@@ -2946,7 +2947,7 @@ export class World {
       if (this.isIntersection(r.x, r.y)) continue;
       const cx = r.x + 0.5, cy = r.y + 0.5;
       if ([...this.vehicles.values()].some(v => Math.hypot(v.x - cx, v.y - cy) < 6) || this.civilians.some(o => o !== c && Math.hypot(o.x - cx, o.y - cy) < 3)) continue;
-      c.x = c.px = cx; c.y = c.py = cy; c.path = []; c.wait = 1; c.stuck = 0; c.v = 0; c.angle = this.laneAngle(r.x, r.y);
+      c.x = c.px = cx; c.y = c.py = cy; c.path = []; c.wait = 1; c.stuck = 0; c.v = 0; c.aside = null; c.angle = this.laneAngle(r.x, r.y);
       return;
     }
   }
@@ -2964,7 +2965,60 @@ export class World {
     return false;
   }
 
+  /** A siren vehicle behind (or right beside) this spot in the lane: cars stay on the pavement while this is true. */
+  private sirenPassing(x: number, y: number, ux: number, uy: number, back: number, ahead: number): boolean {
+    for (const v of this.vehicles.values()) {
+      if (v.silent || !v.lights || !v.path.length || !this.groundVehicle(v)) continue;
+      const rx = x - v.x, ry = y - v.y, along = rx * ux + ry * uy, lat = Math.abs(rx * uy - ry * ux);
+      if (along > -back && along < ahead && lat < 0.7 && Math.cos(v.angle) * ux + Math.sin(v.angle) * uy > 0.8) return true;
+    }
+    return false;
+  }
+
+  /** May a car stand half on the pavement to the right of this lane tile? */
+  private pavementFree(x: number, y: number, lx: number, ly: number): boolean {
+    if (!this.isRoad(x, y) || !this.clearStopTile(x, y)) return false;
+    const i = x - ly, j = y + lx; // right-hand side of the direction of travel
+    return this.inBounds(i, j) && this.tiles[j * this.w + i] === TILE_GRASS && !this.obstacles.has(key(i, j)) && !this.hydrants.some(h => h.x === i && h.y === j);
+  }
+
+  /** A car that hears a siren behind it pulls over to the kerb, half onto the pavement, so the emergency vehicle can pass in the lane. */
+  private tryPullAside(c: Civilian, ux: number, uy: number): boolean {
+    const tx = Math.floor(c.x), ty = Math.floor(c.y), lane = this.laneAt(tx, ty);
+    if (!lane || this.time < c.passUntil || lane.x * ux + lane.y * uy < 0.99) return false;
+    if (Math.abs((c.x - tx - 0.5) * lane.y - (c.y - ty - 0.5) * lane.x) > 0.05) return false; // not in the middle of its lane (still turning)
+    if (!this.pavementFree(tx, ty, lane.x, lane.y)) return false;
+    if (!this.sirenPassing(c.x, c.y, lane.x, lane.y, -0.5, 9)) return false;
+    c.aside = { x: tx, y: ty, lx: lane.x, ly: lane.y, off: 0, t: 0, back: false };
+    return true;
+  }
+
+  private updateAside(c: Civilian, dt: number): void {
+    const a = c.aside!;
+    a.t += dt;
+    const rx = -a.ly, ry = a.lx;
+    // once over, it waits until nothing with a siren is coming or passing any more (but not for ever)
+    if (!a.back && a.off >= PULL_OFF && (a.t > 12 || !this.sirenPassing(a.x + 0.5, a.y + 0.5, a.lx, a.ly, 2.2, 9))) a.back = true;
+    const want = a.back ? 0 : PULL_OFF;
+    const step = Math.max(-1.3 * dt, Math.min(1.3 * dt, want - a.off));
+    c.angle = Math.atan2(a.ly, a.lx);
+    c.signal = a.back ? -1 : 1;
+    if (Math.abs(step) > 1e-6) {
+      if (!this.findBlocker(c, c.x + rx * step, c.y + ry * step, a.lx, a.ly, 1e-3, c.len, c.hw, PRIO_CIVILIAN)) { a.off += step; c.x += rx * step; c.y += ry * step; }
+      else if (a.back && a.t > 20) { this.respawnCivilian(c); return; }
+    }
+    // still rolling forward to the middle of the tile while steering over
+    const along = (a.x + 0.5 - c.x) * a.lx + (a.y + 0.5 - c.y) * a.ly;
+    const fwd = Math.min(Math.max(0, along), c.v * dt);
+    if (fwd > 1e-6 && !this.findBlocker(c, c.x, c.y, a.lx, a.ly, fwd, c.len, c.hw, PRIO_CIVILIAN)) { c.x += a.lx * fwd; c.y += a.ly * fwd; }
+    c.v = Math.max(0, c.v - 4 * dt);
+    c.braking = c.v > 0 || !a.back;
+    c.stuck = 0;
+    if (a.back && a.off <= 1e-6) { c.aside = null; c.signal = 0; c.braking = false; c.path = []; c.wait = 0.1; }
+  }
+
   private updateCivilian(c: Civilian, dt: number): void {
+    if (c.aside) { this.updateAside(c, dt); return; }
     if (c.wait > 0) {
       c.wait -= dt; this.alignCivilian(c, dt);
       if (c.stuck > 1.5) { c.stuck += dt; if (c.stuck > 6) this.respawnCivilian(c); } // a jam keeps counting while the car waits to re-plan (otherwise a deadlocked pair stays overlapped for half a minute)
@@ -2990,6 +3044,7 @@ export class World {
     const dx = next.x + 0.5 - c.x, dy = next.y + 0.5 - c.y, d = Math.hypot(dx, dy) || 1;
     const ux = dx / d, uy = dy / d;
     // target speed: cruising speed, slower for a turn ahead, zero for a red light or a car in front (smooth acceleration and braking)
+    if (this.tryPullAside(c, ux, uy)) return;
     let target = c.speed;
     const after = c.path[1];
     const turning = !!after && (after.x - next.x !== next.x - Math.floor(c.x) || after.y - next.y !== next.y - Math.floor(c.y)) && d < 1.2;

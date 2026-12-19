@@ -322,6 +322,8 @@ export interface Civilian extends Entity {
   color: number;
   wait: number;
   stuck: number;
+  /** pulled over onto the pavement for a siren: the lane tile it left, the lane direction, how far over it is, seconds spent there */
+  aside?: { x: number; y: number; lx: number; ly: number; off: number; t: number; back: boolean } | null;
   /** cruising speed (tiles/s) */
   speed: number;
   /** current speed (tiles/s): cars accelerate, brake for lights and traffic and slow down for turns */

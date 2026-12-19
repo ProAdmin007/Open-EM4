@@ -304,3 +304,28 @@ describe('overtaking', () => {
     expect(minGap).toBeGreaterThan(0.9); // never through the other vehicle
   });
 });
+
+describe('pulling over for a siren', () => {
+  it('a car steers half onto the pavement, the ambulance passes in its lane, and the car returns', () => {
+    const w = World.create(content, { seed: 41, difficulty: 'normal', freeplay: false, traffic: true });
+    const r = straightRoad(w, 'h', 18);
+    const amb = [...w.vehicles.values()].find(v => v.defId === 'ambulance')!;
+    const car = w.civilians[0];
+    w.civilians.length = 1;
+    amb.x = amb.px = r.x + 1.5; amb.y = amb.py = r.y + 1.5; amb.angle = 0; amb.path = []; amb.dest = null;
+    car.x = car.px = r.x + 5.5; car.y = car.py = r.y + 1.5; car.angle = 0; car.v = 1; car.wait = 0; car.passUntil = 0;
+    car.path = Array.from({ length: 11 }, (_, i) => ({ x: r.x + 6 + i, y: r.y + 1 }));
+    w.orderMove([amb.id], r.x + 16.5, r.y + 1.5);
+    let pulled = 0, passed = false, minGap = 99;
+    for (let i = 0; i < 30 * 30; i++) {
+      w.tick();
+      if (car.aside) pulled = Math.max(pulled, car.aside.off);
+      if (amb.x > car.x + 1) passed = true;
+      minGap = Math.min(minGap, Math.hypot(amb.x - car.x, amb.y - car.y));
+    }
+    expect(pulled).toBeGreaterThan(0.6);
+    expect(passed).toBe(true);
+    expect(car.aside).toBeFalsy();
+    expect(minGap).toBeGreaterThan(0.55); // beside it, never through it
+  });
+});
