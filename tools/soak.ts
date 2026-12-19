@@ -20,7 +20,7 @@ for (const difficulty of ['easy', 'normal', 'hard'] as const) for (let seed = 1;
     for (let i = 0; i < minutes * 60 * 30; i++) {
       w.tick(SIM_DT); ticks++;
       if (w.over) break;
-      if (process.env.SOAK_TRACE && i % 60 === 0 && w.time >= Number(process.env.SOAK_FROM ?? 0)) { const v = w.vehicles.get(Number(process.env.SOAK_TRACE)); if (v) console.log(`trace t=${w.time.toFixed(0)} pos=${v.x.toFixed(2)},${v.y.toFixed(2)} sp=${v.speedNow.toFixed(2)} path=${v.path.length} next=${JSON.stringify(v.path[0])} blocked=${v.blocked.toFixed(1)} jam=${(w as any).jam.get(v.id)} lw=${(w as any).lightWait.get(v.id)} patrol=${v.patrol} ret=${v.returning} silent=${v.silent} state=${v.state} prio=${v.prio} canGo=${v.path[0] ? w.canGo(v.path[0].x, v.path[0].y, Math.abs(v.path[0].x + 0.5 - v.x) > Math.abs(v.path[0].y + 0.5 - v.y)) : '-'}`); }
+      if (process.env.SOAK_TRACE && i % 60 === 0 && w.time >= Number(process.env.SOAK_FROM ?? 0)) { const v = w.vehicles.get(Number(process.env.SOAK_TRACE)); if (v) console.log(`trace t=${w.time.toFixed(0)} pos=${v.x.toFixed(2)},${v.y.toFixed(2)} sp=${v.speedNow.toFixed(2)} path=${v.path.length} next=${JSON.stringify(v.path[0])} blocked=${v.blocked.toFixed(1)} lw=${(w as any).lightWait.get(v.id)} patrol=${v.patrol} ret=${v.returning} silent=${v.silent} state=${v.state} prio=${v.prio} canGo=${v.path[0] ? w.canGo(v.path[0].x, v.path[0].y, Math.abs(v.path[0].x + 0.5 - v.x) > Math.abs(v.path[0].y + 0.5 - v.y)) : '-'}`); }
       if (i % 90 === 0) { // every 3 s: random player action
         const vs = [...w.vehicles.values()], ids = vs.map(v => v.id);
         const pick = () => ids[rng.int(0, ids.length - 1)];
@@ -51,7 +51,7 @@ for (const difficulty of ['easy', 'normal', 'hard'] as const) for (let seed = 1;
         stuckFor.set(v.id, moving && lp && Math.hypot(v.x - lp.x, v.y - lp.y) < 0.15 ? k + 5 : 0);
         if (k > 240) { {
           const near = [...w.vehicles.values()].filter(o => o !== v && Math.hypot(o.x - v.x, o.y - v.y) < 3).map(o => `${o.defId}#${o.id}@${o.x.toFixed(1)},${o.y.toFixed(1)} path${o.path.length} idle${!o.dest}`);
-          const civ = [...w.civilians.values()].filter(o => Math.hypot(o.x - v.x, o.y - v.y) < 3).map(o => `(${o.x.toFixed(1)},${o.y.toFixed(1)} a${o.angle.toFixed(2)} sp${((o as any).speed ?? 0).toFixed(2)} ${(o as any).type ?? ''})`).join(' ') + ' jam=' + (w as any).jam.get(v.id);
+          const civ = [...w.civilians.values()].filter(o => Math.hypot(o.x - v.x, o.y - v.y) < 3).map(o => `(${o.x.toFixed(1)},${o.y.toFixed(1)} a${o.angle.toFixed(2)} sp${((o as any).speed ?? 0).toFixed(2)} ${(o as any).type ?? ''})`).join(' ');
           bad(ctx, `t=${t} vehicle ${v.id} (${v.defId}) stuck 4+ min at ${v.x.toFixed(1)},${v.y.toFixed(1)} dest=${JSON.stringify(v.dest)} next=${JSON.stringify(v.path[0])} blocked=${v.blocked.toFixed(1)} prio=${v.prio} state=${v.state} near=[${near.join(' ')}] civs=${civ} intersection=${w.isIntersection(Math.floor(v.x), Math.floor(v.y))} contra=${v.contraflow} ghost=${v.ghost.toFixed(1)} avoid=${v.avoid.length} speed=${v.speedNow.toFixed(2)} lane=${JSON.stringify(w.laneAt(Math.floor(v.x), Math.floor(v.y)))} angle=${v.angle.toFixed(2)} crewOut=${v.crew.some(id => w.responders.get(id)?.inVehicle === false)} path=${JSON.stringify(v.path.slice(0, 4))}`);
         } stuckFor.set(v.id, -600); }
         for (const id of v.crew) if (!w.responders.has(id)) bad(ctx, `t=${t} vehicle ${v.id} has unknown crew ${id}`);

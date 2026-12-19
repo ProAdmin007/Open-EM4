@@ -2,7 +2,7 @@
 
 ```
 src/
-  sim/            pure TypeScript, no Phaser/DOM -> deterministic, headless-testable, server-ready
+  sim/            pure TypeScript, no rendering/DOM -> deterministic, headless-testable, server-ready
     rng.ts          seeded mulberry32 (state is serialisable)
     pathfinding.ts  binary-heap A* (4/8 directions, goal tile or predicate)
     space.ts        units and coordinate conventions (tile <-> metres), real-world sizes, model ids
@@ -12,14 +12,14 @@ src/
     world.ts        World: terrain, entities, fixed-step tick, orders, fire, victims,
                     incidents, civilian traffic, save/load
   data/           JSON content: roles, vehicles, incidents, default map
-  game/           rendering (2D Phaser + experimental 3D three.js)
+  game/           frame loop and 3D rendering (three.js)
     assets.ts       SVG art generation + rasterisation
     audio.ts        AudioEngine: procedural Web Audio (sirens, fire, water, traffic, SFX)
     scene.ts        GameScene: camera, input/selection, sprite sync + interpolation,
                     effects (pooled particles), static city rendering; also drives the
                     world tick regardless of which renderer is on screen
     selection.ts    Commands/pickVehicle/pickUnit: selection and order logic shared by
-                    the 2D and 3D input handlers (docs/3d.md)
+                    the keyboard and mouse handlers (docs/3d.md)
     three-renderer.ts Three3DRenderer: the experimental 3D view (lazy-loaded), implements
                     the GameRenderer contract (docs/3d.md)
     renderer.ts     GameRenderer: the interface a renderer must implement

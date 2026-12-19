@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import type { World } from '../sim/world';
 import type { RenderSnapshot, SnapCar, SnapPerson, SnapVehicle } from '../sim/snapshot';
-import type { GameRenderer } from './renderer';
 import { TILE_METERS, tileToWorld3D, world3DToTile } from '../sim/space';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -14,10 +13,10 @@ import { planarRoofUVs, roofTexture, scaleBoxUVs, wallTexture } from './three-te
 import { Environment, buildStreetFurniture, buildVegetation, decorateBuilding, windowSlots } from './three-world';
 
 /**
- * First 3D view for OpenRescue (docs/3d.md). Everything is procedural (no external assets, MIT three.js): a baked
- * canvas texture for the ground (roads, lane markings, grass, parking, water), boxes with a roof shape for buildings,
- * primitive vehicles/people, a particle pool for fire/smoke and a billboard per incident. Input reuses `Commands`
- * (selection.ts) so orders behave exactly like the 2D view; only the RTS camera and ray-picking are new.
+ * The view of the game (docs/3d.md). Everything is procedural (no external assets, MIT three.js): a baked canvas texture
+ * for the ground (roads, lane markings, grass, parking, water), boxes with a roof shape for buildings, primitive
+ * vehicles/people, a particle pool for fire/smoke and a billboard per incident. It also owns the RTS camera and the mouse
+ * (ray-picked to tiles); orders go through `Commands` (selection.ts).
  */
 
 const BUILDING_COLORS: Record<string, { wall: number; roof: number }> = {
@@ -145,8 +144,7 @@ const CHAR = new THREE.Color(0x1b1918);
 const cx = (b: { x: number; w: number }, _w: number): number => (b.x + b.w / 2) * TILE_METERS;
 const cz = (b: { y: number; h: number }, _d: number): number => (b.y + b.h / 2) * TILE_METERS;
 
-export class Three3DRenderer implements GameRenderer {
-  readonly kind = '3d' as const;
+export class Three3DRenderer {
   readonly canvas: HTMLCanvasElement;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -210,10 +208,12 @@ export class Three3DRenderer implements GameRenderer {
     Object.assign(this.canvas.style, { position: 'absolute', left: '0', top: '0', outline: 'none', touchAction: 'none' });
     this.canvas.tabIndex = 0;
     (document.getElementById('game-root') ?? document.body).appendChild(this.canvas);
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true });
+    const q = new URLSearchParams(location.search);
+    const auto = q.has('e2e') && !q.has('fx'); // automated tests: constant daylight, no shadow pass, few pixels (software GL is slow)
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: !auto });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping; // filmic highlights and richer colour
     this.renderer.toneMappingExposure = 1.08;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(auto ? 0.4 : Math.min(window.devicePixelRatio || 1, 2));
     this.camera = new THREE.PerspectiveCamera(48, 1, 0.5, 2500);
     this.scene.background = null;
     const fog = new THREE.Fog(0xbcd8f0, 260, 900);
@@ -226,8 +226,7 @@ export class Three3DRenderer implements GameRenderer {
       this.scene.environmentIntensity = 0.45;
       pmrem.dispose();
     }
-    const q = new URLSearchParams(location.search);
-    const auto = q.has('e2e') && !q.has('fx'); // automated tests: constant daylight, no shadow pass (software GL is slow)
+    this.drawEvery = auto ? 1000 : 0;
     this.env.enabled = !auto && localStorage.getItem('openrescue.daynight') !== '0';
     this.setShadows(!auto && localStorage.getItem('openrescue.shadows') !== '0');
     this.scene.add(this.buildingsGroup, this.treesGroup, this.lightsGroup, this.furnitureGroup);
@@ -250,7 +249,7 @@ export class Three3DRenderer implements GameRenderer {
     this.bindInput();
   }
 
-  // ---------- GameRenderer ----------
+  // ---------- world and frame ----------
   load(world: World): void {
     this.world = world;
     this.buildGround(world);
@@ -293,9 +292,14 @@ export class Three3DRenderer implements GameRenderer {
     this.syncHoses(snap);
     this.syncExplosions(snap, dt);
     this.updateFire(snap, dt);
+    // automated tests: a software-rendered frame takes half a second, so only draw now and then and keep the game at full speed
+    if (this.drawEvery && performance.now() - this.lastDraw < this.drawEvery) return;
     this.renderer.render(this.scene, this.camera);
+    this.lastDraw = performance.now();
   }
 
+  private drawEvery = 0;
+  private lastDraw = 0;
   private wetRaw = 0;
   private wet = 0;
   /** Roads and pavements darken while it rains and dry out again afterwards. */
@@ -324,11 +328,10 @@ export class Three3DRenderer implements GameRenderer {
     this.target.set(p.x, 0, p.z);
     this.updateCamera();
   }
-  /** Extra helper used by GameScene for audio panning (not part of the GameRenderer contract). */
+  /** The tile the camera looks at (audio panning). */
   cameraTile(): { x: number; y: number } {
     return world3DToTile({ x: this.target.x, y: 0, z: this.target.z });
   }
-  /** Extra helper used by GameScene's zoomBy delegation. */
   zoomBy(f: number): void {
     this.distance = Math.max(12, Math.min(220, this.distance / f));
     this.updateCamera();
@@ -411,6 +414,7 @@ export class Three3DRenderer implements GameRenderer {
     const oz = this.distance * Math.cos(this.pitch) * Math.cos(this.yaw);
     this.camera.position.set(this.target.x + ox, this.target.y + oy, this.target.z + oz);
     this.camera.lookAt(this.target);
+    this.camera.updateMatrixWorld(); // screenToTile/tileToScreen must be right before the next draw
   }
   private stepCamera(dt: number): void {
     if (this.host.state !== 'playing' && this.host.state !== 'gameover') return;

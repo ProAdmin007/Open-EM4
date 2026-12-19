@@ -89,6 +89,8 @@ const TILE_GRASS = 0, TILE_ROAD = 1, TILE_BUILDING = 2, TILE_TREE = 3, TILE_PARK
 export const sevFactor = (severity: number, k = 0.3) => 1 + k * (severity - 1);
 const LANES: (Vec | null)[] = [null, { x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
 const PRIO_EMERGENCY = 2, PRIO_CIVILIAN = 1;
+/** The ladder a held-up vehicle climbs, in seconds (see `onBlocked`). */
+const STUCK = { overtake: 0.7, askToMove: 1.2, reroute: 1.5, squeeze: 12, force: 20, passThrough: 30, giveUp: 60 };
 const key = (x: number, y: number) => y * 4096 + x;
 /** Number of changes of direction along a path (every turn slows a vehicle down). */
 const turnCount = (p: Vec[]): number => { let n = 0; for (let i = 2; i < p.length; i++) if (p[i].x - p[i - 1].x !== p[i - 1].x - p[i - 2].x || p[i].y - p[i - 1].y !== p[i - 1].y - p[i - 2].y) n++; return n; };
@@ -436,7 +438,7 @@ export class World {
 
   createVehicle(def: VehicleDef, stationId: string, x: number, y: number): Vehicle {
     const v: Vehicle = {
-      kind: 'vehicle', ...this.addEntityBase(x, y), defId: def.id, category: def.category, stationId, path: [], dest: null, home: { x: Math.floor(x), y: Math.floor(y) }, returning: false, silent: false, cargo: 0, passUntil: 0, prio: 1, speedNow: 0, patrol: false, patrolRoute: [], patrolIdx: 0, toHospital: false, contraflow: false, blocked: 0, avoid: [], ghost: 0,
+      kind: 'vehicle', ...this.addEntityBase(x, y), defId: def.id, category: def.category, stationId, path: [], dest: null, home: { x: Math.floor(x), y: Math.floor(y) }, returning: false, silent: false, cargo: 0, passUntil: 0, prio: 1, speedNow: 0, patrol: false, patrolRoute: [], patrolIdx: 0, toHospital: false, contraflow: false, blocked: 0, anchor: null, avoid: [], ghost: 0,
       pathVersion: this.roadVersion, water: def.tank ?? 0, hydrant: false, crew: [], patients: [], prisoners: [], lights: false, angle: 0, state: 'idle',
       name: `${def.name} ${[...this.vehicles.values()].filter(o => o.defId === def.id).length + 1}`,
     };
@@ -773,7 +775,7 @@ export class World {
     }
     if (!v.path.length) {
       if (v.state === 'moving') {
-        v.state = 'idle'; v.lights = false; v.silent = false; v.dest = null; v.contraflow = false; v.avoid = []; v.blocked = 0;
+        v.state = 'idle'; v.lights = false; v.silent = false; v.dest = null; v.contraflow = false; v.avoid = [];
         if (Math.hypot(v.x - (v.home.x + 0.5), v.y - (v.home.y + 0.5)) < 0.1 && this.isParking(v.home.x, v.home.y)) {
         v.angle = -Math.PI / 2; // parked nose-out
         if (v.cargo) v.cargo = 0; // the tow truck unloads the wreck at the depot
@@ -845,13 +847,10 @@ export class World {
           if (np) { v.path = np; v.passUntil = this.time + 8; continue; }
         }
       }
-      const blocker = v.ghost > 0 ? this.ghostBlocker(v, def.length, ux, uy, step, uturn) : this.gate(v, def.length) ?? this.findBlocker(v, v.x, v.y, ux, uy, step, def.length, uturn ? def.length * 0.64 : halfWidth(def.length), PRIO_EMERGENCY);
-      if (blocker) { v.speedNow = 0; if (!this.jam.has(v.id)) this.jamPos.set(v.id, { x: v.x, y: v.y }); this.jam.set(v.id, (this.jam.get(v.id) ?? 0) + dt); this.onBlocked(v, blocker, dt); this.breakJam(v, blocker); return; }
-      v.blocked = 0;
-      { // a jam only ends when the vehicle really got away from the spot (re-routing back and forth next to the blockage is not progress)
-        const jp = this.jamPos.get(v.id);
-        if (jp && Math.hypot(v.x - jp.x, v.y - jp.y) > 3) { this.jam.delete(v.id); this.jamPos.delete(v.id); }
-      }
+      const sliding = this.isBay(Math.floor(v.x), Math.floor(v.y)) || this.isBay(v.path[0].x, v.path[0].y); // in or out of a lay-by
+      const blocker = sliding ? this.slideBlocker(v, def.length, ux * step, uy * step, v.angle, v.ghost > 0) : v.ghost > 0 ? this.ghostBlocker(v, def.length, ux, uy, step, uturn) : this.gate(v, def.length) ?? this.findBlocker(v, v.x, v.y, ux, uy, step, def.length, uturn ? def.length * 0.64 : halfWidth(def.length), PRIO_EMERGENCY);
+      if (blocker) { v.speedNow = 0; this.onBlocked(v, blocker, dt); return; }
+      if (v.anchor && Math.hypot(v.x - v.anchor.x, v.y - v.anchor.y) > 3) { v.anchor = null; v.blocked = 0; } // really got away from the spot
       // never drive into a junction when there is no room on the far side (it would block all four directions): wait a few seconds
       if (this.isIntersection(v.path[0].x, v.path[0].y) && !this.isIntersection(Math.floor(v.x), Math.floor(v.y)) && d < 0.95 && this.exitBlocked(v.path, v.id)) {
         const bw = (this.boxWait.get(v.id) ?? 0) + dt; this.boxWait.set(v.id, bw);
@@ -869,18 +868,16 @@ export class World {
       const la = this.laneAt(Math.floor(v.x), Math.floor(v.y)), lb = this.laneAt(v.path[0].x, v.path[0].y);
       const sideStep = !!(la && lb && la.x === -lb.x && la.y === -lb.y && Math.abs(ux * la.x + uy * la.y) < 1e-6);
       if (sideStep && this.time < v.passUntil) { // overtaking: keep facing the way of travel, a slight angle into the side-step
-        const dirX = Math.abs(la!.x) > 0 ? la!.x * (v.angle > Math.PI / 2 || v.angle < -Math.PI / 2 ? 1 : 1) : 0;
-        void dirX;
         const along = Math.atan2(la!.y, la!.x);
         const sgn = Math.sign(la!.x * uy - la!.y * ux) || 1;
         v.angle = along + sgn * 0.35;
       } else if (sideStep) {
         const sign = Math.sign(la!.x * uy - la!.y * ux) || 1;
         v.angle = Math.atan2(la!.y, la!.x) + sign * Math.PI * Math.min(1, Math.max(0, 1 - (d - step)));
-      } else if (this.isBay(Math.floor(v.x), Math.floor(v.y)) || this.isBay(v.path[0].x, v.path[0].y)) {
+      } else if (sliding) {
         // sliding in or out of a lay-by: the vehicle stays parallel to the road (it never sticks its nose or tail into the lane)
         const bl = this.laneAt(...(this.isBay(v.path[0].x, v.path[0].y) ? [Math.floor(v.x), Math.floor(v.y)] : [v.path[0].x, v.path[0].y]) as [number, number]);
-        if (bl) { const ax = Math.atan2(bl.y, bl.x); const d1 = Math.atan2(Math.sin(ax - v.angle), Math.cos(ax - v.angle)); v.angle = Math.abs(d1) <= Math.PI / 2 ? ax : ax + Math.PI; }
+        if (bl) { const ax = Math.atan2(bl.y, bl.x); const d1 = Math.atan2(Math.sin(ax - v.angle), Math.cos(ax - v.angle)); const park = Math.abs(d1) <= Math.PI / 2 ? ax : ax + Math.PI; if (!this.slideBlocker(v, def.length, ux * step, uy * step, park)) v.angle = park; } // (swinging round waits until there is room)
       } else v.angle = Math.atan2(uy, ux);
       v.x += ux * step; v.y += uy * step;
       budget -= step;
@@ -889,17 +886,29 @@ export class World {
   }
 
   /**
-   * While slipping past (ghost): only a real overlap stops us. After a long jam (30 s) two vehicles that are both trying to move
-   * and block each other (two U-turns across each other's lane) resolve it: the lower id goes through.
+   * A vehicle sliding sideways stays parallel to the road, so it is checked the way it actually stands (not the way it moves).
+   * Only a new overlap stops it, so two that already touch can still come apart.
+   */
+  private slideBlocker(v: Vehicle, len: number, dx: number, dy: number, angle = v.angle, squeezing = false): Blocker | null {
+    const hit = (x: number, y: number, a: number) => this.findBlocker(v, x, y, Math.cos(a), Math.sin(a), 0, len, halfWidth(len), PRIO_EMERGENCY, true);
+    const next = hit(v.x + dx, v.y + dy, angle);
+    return next && hit(v.x, v.y, v.angle)?.id !== next.id && !(squeezing && this.maySlipPast(v, next)) ? next : null;
+  }
+
+  /**
+   * While slipping past (ghost): only a real overlap stops us, except with a vehicle that cannot make way anyway.
    */
   private ghostBlocker(v: Vehicle, len: number, ux: number, uy: number, step: number, uturn: boolean): Blocker | null {
     const b = this.findBlocker(v, v.x, v.y, ux, uy, step, len, uturn ? len * 0.64 : halfWidth(len) * 0.5, PRIO_EMERGENCY, true);
-    if (b && b.kind === 'veh' && (this.jam.get(v.id) ?? 0) > 30) {
-      const o = this.vehicles.get(b.id ?? -1);
-      if (o && ((b.id ?? 0) > v.id && o.path.length > 0)) return null; // two vehicles that both want to move and block each other: the lower id goes through
-      if (o && !o.path.length && o.crew.some(id => this.responders.get(id)?.inVehicle === false)) return null; // a working vehicle that cannot move out of the way: squeeze through as a last resort
-    }
-    return b;
+    return b && this.maySlipPast(v, b) ? null : b;
+  }
+
+  /** May a squeezing vehicle go right through this blocker? Only when waiting for it cannot end otherwise. */
+  private maySlipPast(v: Vehicle, b: Blocker): boolean {
+    const o = b.kind === 'veh' ? this.vehicles.get(b.id ?? -1) : undefined;
+    if (!o) return false;
+    if (!o.path.length) return o.crew.some(id => this.responders.get(id)?.inVehicle === false); // a working vehicle cannot move out of the way
+    return v.blocked > STUCK.passThrough && o.id > v.id; // two vehicles that block each other: the lower id goes through
   }
 
   /**
@@ -1029,98 +1038,95 @@ export class World {
     }
   }
 
-  /** Total time (s) a vehicle has been held up in a row, even when its route keeps being re-planned (which resets `blocked`). */
-  private jam = new Map<number, number>();
   private boxWait = new Map<number, number>();
-  private jamPos = new Map<number, Vec>();
   private lightWait = new Map<number, number>();
-  /** Last resort for a long deadlock (two vehicles facing each other in a lane, boxed in at a junction): 20 s squeeze past, 90 s give up. */
-  private breakJam(v: Vehicle, b: Blocker): void {
-    const j = this.jam.get(v.id) ?? 0;
-    if (b.kind === 'person') return;
-    if (j > 20 && v.ghost <= 0) { v.ghost = 4; v.contraflow = false; }
-    if (j > 90) { v.path = []; v.dest = null; v.blocked = 0; this.jam.delete(v.id); this.jamPos.delete(v.id); this.emit({ type: 'warn', message: `${v.name} zit vast en blijft staan` }); }
-  }
 
+  /**
+   * A vehicle that is held up climbs one ladder on one timer (`Vehicle.blocked`): wait, overtake, drive around, squeeze past,
+   * give up. The timer only starts over once the vehicle has really got away from the spot (or gets a new order), so
+   * re-planning on the spot never resets it.
+   */
   private onBlocked(v: Vehicle, b: Blocker, dt: number): void {
     const before = v.blocked;
     v.blocked += dt;
-    // close enough to where it was going but it cannot get any closer: stop right here and be available (a vehicle should not hang about)
+    v.anchor ??= { x: v.x, y: v.y };
+    const every = (s: number) => v.blocked > STUCK.reroute && Math.floor(v.blocked / s) !== Math.floor(before / s);
+    // close enough to where it was going but it cannot get any closer: stop right here and be available
     if (v.dest && !v.returning && !v.silent) {
       const near = Math.hypot(v.x - (v.dest.x + 0.5), v.y - (v.dest.y + 0.5));
-      if ((v.blocked > 1.0 && near < 4.5) || (v.blocked > 2.5 && near < 8)) {
-        v.path = []; v.dest = null; v.blocked = 0; v.speedNow = 0;
-        return;
-      }
+      if ((v.blocked > 1.0 && near < 4.5) || (v.blocked > 2.5 && near < 8)) { this.stopHere(v); return; }
     }
-    const movingVeh = b.kind === 'veh' && !b.halted;
-    // an idle, fully crewed vehicle standing in the way makes room: it rolls on to a free spot a few tiles further (no siren) so the rest can pass
-    if (b.kind === 'veh' && b.halted && v.blocked > 2.2 && Math.floor(v.blocked / 2.2) !== Math.floor(before / 2.2)) this.makeWay(b.id ?? -1, v);
-    // slow or stopped traffic ahead: overtake through the opposite lane when that is safe
-    if (v.blocked > 0.7 && this.time > v.passUntil && (b.kind === 'civ' || (b.kind === 'veh' && b.halted))) {
-      const np = this.overtakePath(v.x, v.y, v.path, v.id) ?? (b.kind === 'veh' && v.blocked > 3 ? this.overtakePath(v.x, v.y, v.path, v.id, 4) ?? this.overtakePath(v.x, v.y, v.path, v.id, 3) : null); // a short pass when the long straight is not there
-      if (np) { v.path = np; v.passUntil = this.time + 9; v.blocked = 0; return; }
-    }
-    // head-on or crossing standoff between two moving vehicles: the one with the higher id turns around and takes another way
-    if (movingVeh && v.dest && v.blocked > 1.2 && (b.id ?? 0) < v.id && Math.floor(v.blocked / 2) !== Math.floor(before / 2)) {
-      v.contraflow = false;
-      v.avoid = [...v.avoid.slice(-8), ...this.blockerTiles(b)];
-      const dest = v.dest;
-      if (!this.routeVehicle(v, dest, v.avoid)) v.dest = dest;
-    }
-    // a civilian car standing in the way of an emergency vehicle pulls away
-    if (b.kind === 'civ' && (b.halted || v.blocked > 3) && v.blocked > 1.2) this.respawnCivilian(b.civ!);
-    // a parked vehicle in the way: plan a different route around it (still obeying the lane rules)
-    if (((b.kind === 'veh' && b.halted) || (b.kind === 'civ' && v.blocked > 3.5)) && v.dest && v.blocked > 1.5 && Math.floor(v.blocked / 2) !== Math.floor(before / 2)) {
-      v.avoid = [...v.avoid.slice(-8), ...this.blockerTiles(b)];
-      const dest = v.dest;
-      if (!this.routeVehicle(v, dest, v.avoid)) {
-        v.dest = dest;
-        // no legal way around (everything is one-way and blocked): as a last resort drive against the lane direction around it
-        v.contraflow = true;
-        if (!this.routeVehicle(v, dest, v.avoid)) {
-          v.contraflow = false;
-          v.dest = dest;
-          // the destination itself is taken by a stopped vehicle: stop at the nearest free spot instead
-          if (v.blocked > 3) this.driveNear(v, dest.x + 0.5, dest.y + 0.5);
-        }
-      }
-    }
-    if (b.kind === 'person' && !b.responder && v.blocked > 5 && v.path.length > 3) { // somebody lying or standing in the road and no way around: stop short, the crew walks the rest
-      v.path = []; v.dest = null; v.blocked = 0; this.jam.delete(v.id); this.jamPos.delete(v.id);
+    // somebody lying or standing in the road and no way around: stop short, the crew walks the rest
+    if (b.kind === 'person' && !b.responder && v.blocked > 5 && v.path.length > 3) {
+      this.stopHere(v);
       this.emit({ type: 'info', message: `${v.name} stopt voor iemand op de weg; de bemanning loopt verder` });
       return;
     }
-    if (b.kind === 'person' && v.blocked > 1) {
-      if (b.responder && !b.responder.task && !b.responder.path.length) {
-        // idle crew standing in the road steps onto the pavement
-        b.responder.task = { type: 'move' };
-        if (!this.walkTo(b.responder, (x, y) => !this.isRoad(x, y) && !this.isParking(x, y))) {
-          b.responder.task = null; b.responder.path = [];
-          if (v.blocked > 3) { // nowhere to walk to: step aside onto the nearest bit of pavement
-            const r0 = b.responder; let best: Vec | null = null, bd = Infinity;
-            for (let j = Math.floor(r0.y) - 3; j <= Math.floor(r0.y) + 3; j++) for (let i = Math.floor(r0.x) - 3; i <= Math.floor(r0.x) + 3; i++) {
-              if (!this.isWalkable(i, j) || this.isRoad(i, j) || this.isParking(i, j) || this.insideAnyVehicle(i + 0.5, j + 0.5, 0.3)) continue;
-              const d = Math.hypot(i + 0.5 - r0.x, j + 0.5 - r0.y); if (d < bd) { bd = d; best = { x: i, y: j }; }
-            }
-            if (best) { r0.x = best.x + 0.5; r0.y = best.y + 0.5; r0.px = r0.x; r0.py = r0.y; }
-          }
-        }
-      } else if (v.dest && Math.floor(v.blocked / 2) !== Math.floor(before / 2)) {
-        // somebody working in the way (or a casualty): plan around them
-        v.avoid = [...v.avoid.slice(-8), ...this.blockerTiles(b)];
-        const dest = v.dest;
-        if (!this.routeVehicle(v, dest, v.avoid)) v.dest = dest;
-      }
-    }
-    if (v.blocked > 8 && v.blocked < 8.2 && movingVeh && (b.id ?? 0) < v.id && (this.vehicles.get(b.id ?? -1)?.speedNow ?? 0) < 0.3) v.ghost = 2.5; // last resort for a deadlock between moving vehicles: slip past
-    if (v.blocked > 6 && v.blocked < 6.2 && b.kind === 'veh' && b.halted && v.dest && (this.vehicles.get(b.id ?? -1)?.crew.some(id => this.responders.get(id)?.inVehicle === false) ?? false)) v.ghost = 3; // (only past a vehicle whose crew is out working: it cannot make way) // boxed in beside a working vehicle that cannot move: squeeze past
-    if (v.blocked > 12) { // never drive through anything: give up and let the player re-order
-      v.path = [];
-      v.dest = null;
-      v.blocked = 0;
+    if (v.blocked > STUCK.giveUp) { // never drive through anything: give up and let the player re-order
+      this.stopHere(v);
+      v.blocked = 0; v.anchor = null;
       this.emit({ type: 'warn', message: `${v.name} komt er niet door en blijft staan` });
+      return;
     }
+    // whatever can get out of the way, gets out of the way (finding a new spot for a vehicle is costly: every 2 s)
+    if (v.blocked > STUCK.askToMove && (b.kind !== 'veh' || every(2))) this.askToMove(v, b);
+    if (v.blocked > STUCK.overtake && this.time > v.passUntil && (b.kind === 'civ' || (b.kind === 'veh' && b.halted))) {
+      const np = this.overtakePath(v.x, v.y, v.path, v.id) ?? (v.blocked > STUCK.reroute * 2 ? this.overtakePath(v.x, v.y, v.path, v.id, 4) ?? this.overtakePath(v.x, v.y, v.path, v.id, 3) : null);
+      if (np) { v.path = np; v.passUntil = this.time + 9; return; }
+    }
+    if (v.blocked > STUCK.squeeze && v.ghost <= 0 && this.canSqueeze(v, b)) { v.ghost = 4; v.contraflow = false; return; }
+    if (every(2)) this.detour(v, b);
+  }
+
+  private stopHere(v: Vehicle): void {
+    v.path = []; v.dest = null; v.speedNow = 0; // (the timer keeps its value: an automatic new route from the same spot is the same hold-up)
+  }
+
+  /** Civilian cars pull away, idle vehicles roll on, idle crew steps off the road. */
+  private askToMove(v: Vehicle, b: Blocker): void {
+    if (b.kind === 'civ') { if (b.halted || v.blocked > 3) this.respawnCivilian(b.civ!); return; }
+    if (b.kind === 'veh') { if (b.halted) this.makeWay(b.id ?? -1, v); return; }
+    const r = b.responder;
+    if (!r || r.task || r.path.length) return;
+    r.task = { type: 'move' };
+    if (this.walkTo(r, (x, y) => !this.isRoad(x, y) && !this.isParking(x, y))) return;
+    r.task = null; r.path = [];
+    if (v.blocked <= 3) return;
+    // nowhere to walk to: step aside onto the nearest bit of pavement
+    let best: Vec | null = null, bd = Infinity;
+    for (let j = Math.floor(r.y) - 3; j <= Math.floor(r.y) + 3; j++) for (let i = Math.floor(r.x) - 3; i <= Math.floor(r.x) + 3; i++) {
+      if (!this.isWalkable(i, j) || this.isRoad(i, j) || this.isParking(i, j) || this.insideAnyVehicle(i + 0.5, j + 0.5, 0.3)) continue;
+      const d = Math.hypot(i + 0.5 - r.x, j + 0.5 - r.y); if (d < bd) { bd = d; best = { x: i, y: j }; }
+    }
+    if (best) { r.x = best.x + 0.5; r.y = best.y + 0.5; r.px = r.x; r.py = r.y; }
+  }
+
+  /** Another way to the same destination: around the blocker, else against the lane direction, else stop as close as possible. */
+  private detour(v: Vehicle, b: Blocker): void {
+    const dest = v.dest;
+    if (!dest) return;
+    // two moving vehicles: only the one with the higher id turns away, the other carries on
+    if (b.kind === 'veh' && !b.halted && (b.id ?? 0) > v.id) return;
+    if (b.kind === 'civ' && v.blocked <= STUCK.reroute * 2) return; // a car in front usually moves on by itself
+    v.contraflow = false;
+    v.avoid = [...v.avoid.slice(-8), ...this.blockerTiles(b)];
+    if (this.routeVehicle(v, dest, v.avoid)) return;
+    if (b.kind === 'veh' && !b.halted) { v.dest = dest; return; } // moving traffic clears by itself
+    v.contraflow = true; // no legal way around: as a last resort drive against the lane direction
+    if (this.routeVehicle(v, dest, v.avoid)) return;
+    v.contraflow = false;
+    v.dest = dest;
+    if (v.blocked > STUCK.reroute * 2) this.driveNear(v, dest.x + 0.5, dest.y + 0.5); // the destination itself is taken
+  }
+
+  /** May this vehicle slip past (only a real overlap stops it)? Only when the blocker cannot make way, or when nothing else helped. */
+  private canSqueeze(v: Vehicle, b: Blocker): boolean {
+    if (b.kind === 'person' || !v.dest) return false;
+    if (v.blocked > STUCK.force) return true;
+    const o = b.kind === 'veh' ? this.vehicles.get(b.id ?? -1) : undefined;
+    if (!o) return false;
+    if (b.halted) return o.crew.some(id => this.responders.get(id)?.inVehicle === false); // working: it stays where it is
+    return (b.id ?? 0) < v.id && o.speedNow < 0.3; // a standstill between two moving vehicles
   }
 
   /**
@@ -2617,7 +2623,7 @@ export class World {
         if (!best || cost < best.cost) best = { c, cost };
       }
       if (!best) { this.emit({ type: 'warn', message: `${v.name}: geen plek bij de brandkraan` }); continue; }
-      v.prio = prio; v.returning = false; v.silent = false; v.patrol = false; v.toHospital = false; v.contraflow = false; v.avoid = [];
+      v.prio = prio; v.returning = false; v.silent = false; v.patrol = false; v.toHospital = false; v.contraflow = false; v.avoid = []; v.blocked = 0; v.anchor = null;
       if (this.routeVehicle(v, best.c)) { n++; this.emit({ type: 'info', message: `${v.name} rijdt naar een brandkraan` }); }
     }
     return n;
@@ -3134,7 +3140,7 @@ export class World {
     w.time = s.time; w.score = s.score; w.budget = s.budget; w.reputation = s.reputation; w.solved = s.solved; w.failed = s.failed; w.deaths = s.deaths;
     w.over = s.over; w.nextId = s.nextId; w.rng.state = s.rng; w.spawnTimer = s.spawnTimer;
     for (const sb of s.buildings) { const b = w.buildings.get(sb.id); if (b) Object.assign(b, { ...sb, resistance: sb.resistance ?? 1, wet: sb.wet ?? 0 }); }
-    for (const v of s.vehicles) { v.home ??= { x: Math.floor(v.x), y: Math.floor(v.y) }; v.returning ??= false; v.silent ??= false; v.cargo ??= 0; v.passUntil ??= 0; v.prio ??= 1; v.speedNow ??= 0; v.prisoners ??= []; v.patrol ??= false; v.patrolRoute ??= []; v.patrolIdx ??= 0; v.toHospital ??= false; v.contraflow ??= false; v.blocked ??= 0; v.avoid ??= []; v.ghost ??= 0; v.water ??= content.vehicles[v.defId]?.tank ?? 0; v.hydrant ??= false; w.vehicles.set(v.id, v); }
+    for (const v of s.vehicles) { v.home ??= { x: Math.floor(v.x), y: Math.floor(v.y) }; v.returning ??= false; v.silent ??= false; v.cargo ??= 0; v.passUntil ??= 0; v.prio ??= 1; v.speedNow ??= 0; v.prisoners ??= []; v.patrol ??= false; v.patrolRoute ??= []; v.patrolIdx ??= 0; v.toHospital ??= false; v.contraflow ??= false; v.blocked ??= 0; v.anchor ??= null; v.avoid ??= []; v.ghost ??= 0; v.water ??= content.vehicles[v.defId]?.tank ?? 0; v.hydrant ??= false; w.vehicles.set(v.id, v); }
     for (const r of s.responders) w.responders.set(r.id, r);
     for (const v of s.victims) w.victims.set(v.id, v);
     for (const x of s.suspects) { x.angle ??= 0; x.path ??= []; x.mode ??= 'idle'; x.runner ??= false; x.obey ??= true; x.fleeT ??= 0; x.escortedBy ??= null; x.vehicleId ??= null; w.suspects.set(x.id, x); }

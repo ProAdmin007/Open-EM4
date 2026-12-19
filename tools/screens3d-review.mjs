@@ -12,9 +12,9 @@ const shot = async n => { await page.screenshot({ path: `${out}/${n}.png` }); co
 for (let i = 0; i < 8; i++) {
   await page.goto('http://localhost:4173/?e2e&fx');
   await page.waitForFunction(() => !!window.__openrescue?.scene, undefined, { timeout: 15000 }).catch(() => {});
-  const a = await page.evaluate(() => window.__openrescue?.game?.loop?.frame ?? -1);
+  const a = await page.evaluate(() => window.__openrescue?.scene?.frame ?? -1);
   await page.waitForTimeout(1200);
-  const b = await page.evaluate(() => window.__openrescue?.game?.loop?.frame ?? -1);
+  const b = await page.evaluate(() => window.__openrescue?.scene?.frame ?? -1);
   if (a >= 0 && b > a + 3) break;
 }
 // 1) briefing
@@ -25,8 +25,6 @@ await page.waitForTimeout(300);
 await shot('02-briefing');
 await page.getByRole('button', { name: /Start missie/ }).click();
 await page.waitForFunction(() => window.__openrescue?.scene?.state === 'playing');
-await page.evaluate(() => window.__openrescue.scene.setViewMode('3d'));
-await page.waitForFunction(() => !!window.__openrescue.scene.renderer3d);
 await page.waitForTimeout(500);
 
 await shot('02b-fresh-start');
@@ -54,7 +52,7 @@ await page.evaluate(() => {
   w.dispatchRecommended(id);
   const inc = w.incidents.get(id), b = w.buildings.get(inc.buildingId);
   window.__rev.bx = b.x + b.w / 2; window.__rev.by = b.y + b.h + 1;
-  or.scene.renderer3d.distance = 40; or.scene.renderer3d.pitch = 1.3; or.scene.centerOn(window.__rev.bx, window.__rev.by);
+  or.scene.renderer.distance = 40; or.scene.renderer.pitch = 1.3; or.scene.centerOn(window.__rev.bx, window.__rev.by);
 });
 await page.waitForFunction(() => { const w = window.__openrescue.world; return [...w.vehicles.values()].some(v => w.vehicleDef(v).equipment.includes('fire_hose') && !v.path.length && v.state !== 'idle' || false); }, undefined, { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => { const w = window.__openrescue.world; for (let i = 0; i < 30 * 90; i++) { w.tick(1 / 30); const v = [...w.vehicles.values()].filter(v => w.vehicleDef(v).equipment.includes('fire_hose') && !v.path.length && v.dest === null && v.crew.every(id => w.responders.get(id).inVehicle) && Math.hypot(v.x - (window.__rev.bx), v.y - window.__rev.by) < 10); if (v.length) { w.orderDeployFire(v.map(x => x.id)); break; } } });
@@ -75,7 +73,7 @@ await page.evaluate(() => {
   const ib = w.incidents.get(inc.id);
   w.driveNearPublic ? 0 : 0;
   w.orderMove([h.id], ib.x, ib.y);
-  or.scene.renderer3d.distance = 30; or.scene.renderer3d.pitch = 1.1; or.scene.centerOn(h.x, h.y);
+  or.scene.renderer.distance = 30; or.scene.renderer.pitch = 1.1; or.scene.centerOn(h.x, h.y);
 });
 for (let k = 0; k < 5; k++) {
   await page.evaluate(() => { const w = window.__openrescue.world, h = w.vehicles.get(window.__rev.heliId); for (let i = 0; i < 30 * 4; i++) w.tick(1 / 30); window.__openrescue.scene.centerOn(h.x, h.y); });

@@ -5,16 +5,14 @@ const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
 for (let i = 0; i < 8; i++) {
   await page.goto('http://localhost:4173/?e2e&fx');
   await page.waitForFunction(() => !!window.__openrescue?.scene, undefined, { timeout: 15000 }).catch(() => {});
-  const a = await page.evaluate(() => window.__openrescue?.game?.loop?.frame ?? -1);
+  const a = await page.evaluate(() => window.__openrescue?.scene?.frame ?? -1);
   await page.waitForTimeout(1200);
-  const b = await page.evaluate(() => window.__openrescue?.game?.loop?.frame ?? -1);
+  const b = await page.evaluate(() => window.__openrescue?.scene?.frame ?? -1);
   if (a >= 0 && b > a + 3) break;
 }
 await page.getByRole('button', { name: /Freeplay/ }).click();
 await page.getByRole('button', { name: /Start Freeplay/ }).click();
 await page.waitForFunction(() => window.__openrescue?.scene?.state === 'playing');
-await page.evaluate(() => window.__openrescue.scene.setViewMode('3d'));
-await page.waitForFunction(() => !!window.__openrescue.scene.renderer3d);
 await page.evaluate(() => {
   const w = window.__openrescue.world;
   const inc = w.spawnIncident('armed_robbery', { severity: 1 });
@@ -28,7 +26,7 @@ await page.evaluate(() => {
   const cop = w.responders.get(out[0]); cop.x = cop.px = s.x - 4.5; cop.y = cop.py = s.y; cop.path = [];
   w.orderAbility([cop.id], 'arrest', { kind: 'suspect', id: s.id });
   window.__cop = cop.id; window.__car = car.id;
-  window.__openrescue.scene.renderer3d.distance = 20;
+  window.__openrescue.scene.renderer.distance = 20;
   window.__openrescue.scene.centerOn(s.x - 2, s.y);
 });
 for (const [name, cond] of [['fleeing', 'fleeing'], ['surrender', 'surrender'], ['escorted', 'escorted']]) {

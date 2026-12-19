@@ -5,16 +5,14 @@ const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
 for (let i = 0; i < 8; i++) {
   await page.goto('http://localhost:4173/?e2e&fx');
   await page.waitForFunction(() => !!window.__openrescue?.scene, undefined, { timeout: 15000 }).catch(() => {});
-  const a = await page.evaluate(() => window.__openrescue?.game?.loop?.frame ?? -1);
+  const a = await page.evaluate(() => window.__openrescue?.scene?.frame ?? -1);
   await page.waitForTimeout(1200);
-  const b = await page.evaluate(() => window.__openrescue?.game?.loop?.frame ?? -1);
+  const b = await page.evaluate(() => window.__openrescue?.scene?.frame ?? -1);
   if (a >= 0 && b > a + 3) break;
 }
 await page.getByRole('button', { name: /Freeplay/ }).click();
 await page.getByRole('button', { name: /Start Freeplay/ }).click();
 await page.waitForFunction(() => window.__openrescue?.scene?.state === 'playing');
-await page.evaluate(() => window.__openrescue.scene.setViewMode('3d'));
-await page.waitForFunction(() => !!window.__openrescue.scene.renderer3d);
 const speed = n => page.locator(`[data-act="speed${n}"]`).click().catch(() => {});
 await page.evaluate(() => {
   const or = window.__openrescue, w = or.world;
@@ -25,7 +23,7 @@ await page.evaluate(() => {
   v.transport = 'scene'; v.x = v.px = (inc.x); v.y = v.py = inc.y + 2;
   const amb = [...w.vehicles.values()].find(x => x.defId === 'ambulance');
   window.__m.vid = v.id; window.__m.amb = amb.id;
-  or.scene.renderer3d.distance = 14; or.scene.renderer3d.yaw = 5.3; or.scene.centerOn(v.x, v.y);
+  or.scene.renderer.distance = 14; or.scene.renderer.yaw = 5.3; or.scene.centerOn(v.x, v.y);
 });
 await page.waitForTimeout(3500);
 await page.screenshot({ path: 'docs/screenshot-3d-medical-home.png' });
@@ -38,7 +36,7 @@ await page.evaluate(() => {
   r.x = r.px = v.x - 1.2; r.y = r.py = v.y; r.angle = 0.4; r.path = []; r.task = null;
   v.treated = true; v.transport = 'carried'; v.carriedBy = r.id; r.carrying = v.id; v.x = v.px = r.x; v.y = v.py = r.y;
   or.scene.setSpeed(0);
-  or.scene.renderer3d.distance = 12; or.scene.renderer3d.yaw = 5.0; or.scene.centerOn(r.x + 0.6, r.y);
+  or.scene.renderer.distance = 12; or.scene.renderer.yaw = 5.0; or.scene.centerOn(r.x + 0.6, r.y);
 });
 await page.waitForTimeout(1500);
 await page.screenshot({ path: 'docs/screenshot-3d-medical-carry.png' });

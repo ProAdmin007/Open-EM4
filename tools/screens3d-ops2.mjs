@@ -5,16 +5,14 @@ const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
 for (let i = 0; i < 8; i++) {
   await page.goto('http://localhost:4173/?e2e&fx');
   await page.waitForFunction(() => !!window.__openrescue?.scene, undefined, { timeout: 15000 }).catch(() => {});
-  const a = await page.evaluate(() => window.__openrescue?.game?.loop?.frame ?? -1);
+  const a = await page.evaluate(() => window.__openrescue?.scene?.frame ?? -1);
   await page.waitForTimeout(1200);
-  const b = await page.evaluate(() => window.__openrescue?.game?.loop?.frame ?? -1);
+  const b = await page.evaluate(() => window.__openrescue?.scene?.frame ?? -1);
   if (a >= 0 && b > a + 3) break;
 }
 await page.getByRole('button', { name: /Freeplay/ }).click();
 await page.getByRole('button', { name: /Start Freeplay/ }).click();
 await page.waitForFunction(() => window.__openrescue?.scene?.state === 'playing');
-await page.evaluate(() => window.__openrescue.scene.setViewMode('3d'));
-await page.waitForFunction(() => !!window.__openrescue.scene.renderer3d);
 // loading: put the ambulance at a casualty and pause in the middle of the slide-in
 await page.evaluate(() => {
   const or = window.__openrescue, w = or.world;
@@ -30,7 +28,7 @@ await page.evaluate(() => {
   v.x = v.px = inc.x; v.y = v.py = inc.y + 1.0;
   w.orderAbility([ids[0]], 'carry', { kind: 'victim', id: v.id });
   window.__s = { vid: v.id, ambId: amb.id };
-  or.scene.renderer3d.distance = 14; or.scene.renderer3d.yaw = 5.2; or.scene.centerOn(amb.x, amb.y);
+  or.scene.renderer.distance = 14; or.scene.renderer.yaw = 5.2; or.scene.centerOn(amb.x, amb.y);
 });
 await page.waitForFunction(() => { const v = window.__openrescue.world.victims.get(window.__s.vid); return v && v.loadT > 0.55; }, undefined, { timeout: 60000, polling: 40 });
 await page.evaluate(() => window.__openrescue.scene.setSpeed(0));

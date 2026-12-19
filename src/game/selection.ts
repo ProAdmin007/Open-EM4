@@ -4,7 +4,7 @@ import { EQUIPMENT } from './equipment';
 
 /**
  * Selection and order logic shared by every renderer. It only needs tile coordinates (via `pickVehicle`/`pickUnit`) and
- * the existing `World` order methods, so the 2D (`GameScene`) and 3D (`Three3DRenderer`) input handlers both drive the
+ * the existing `World` order methods, so the keyboard (`Game`) and mouse (`Three3DRenderer`) handlers both drive the
  * same commands instead of duplicating them. See docs/3d.md.
  */
 export interface SelectionHost {
@@ -13,7 +13,7 @@ export interface SelectionHost {
   selected: Set<number>;
   inspect: OrderTarget | null;
   audio: { play(name: string): void } | null;
-  /** control groups, shared between the 2D and the 3D command handler */
+  /** control groups, shared between the keyboard and the mouse command handlers */
   groups?: Map<number, number[]>;
   /** scroll the camera when the mouse is at the edge of the screen */
   edgeScroll?: boolean;

@@ -15,10 +15,10 @@ async function gotoHealthy(page: Page): Promise<void> {
   for (let attempt = 0; attempt < 8; attempt++) {
     await page.goto('/?e2e');
     await page.waitForFunction(() => !!(window as any).__openrescue?.scene, undefined, { timeout: 15_000 }).catch(() => undefined);
-    const a = await page.evaluate(() => (window as any).__openrescue?.game?.loop?.frame ?? -1);
+    const a = await page.evaluate(() => (window as any).__openrescue?.scene?.frame ?? -1);
     await page.waitForTimeout(1200);
-    const b = await page.evaluate(() => (window as any).__openrescue?.game?.loop?.frame ?? -1);
-    if (a >= 0 && b > a + 3) return;
+    const b = await page.evaluate(() => (window as any).__openrescue?.scene?.frame ?? -1);
+    if (a >= 0 && b > a) return;
   }
   throw new Error('The game loop did not start (WebGL context lost?)');
 }
@@ -153,20 +153,19 @@ test('new game starts with a random call and the menu can save', async ({ page }
 
 test('camera: wasd moves, wheel zooms, minimap click recentres', async ({ page }) => {
   await openFreeplay(page);
-  const cam = () => page.evaluate(() => { const c = (window as any).__openrescue.scene.cameras.main; return { x: c.scrollX, y: c.scrollY, z: c.zoom }; });
+  const cam = () => page.evaluate(() => { const r = (window as any).__openrescue.scene.renderer; return { ...r.cameraTile(), distance: r.distance as number }; });
   const a = await cam();
-  await page.keyboard.down('d');
-  await page.waitForTimeout(400);
+  await page.keyboard.down('d'); // hold until it has moved ("right" depends on which way the camera looks)
+  await expect.poll(async () => { const c = await cam(); return Math.hypot(c.x - a.x, c.y - a.y); }).toBeGreaterThan(1);
   await page.keyboard.up('d');
-  expect((await cam()).x).toBeGreaterThan(a.x + 50);
-  await page.mouse.move(600, 300);
-  await page.mouse.wheel(0, -300);
-  await page.waitForTimeout(100);
-  expect((await cam()).z).toBeGreaterThan(a.z);
+  await page.mouse.move(683, 384);
+  await expect(async () => { // (a wheel event can get lost while the software renderer is busy drawing)
+    await page.mouse.wheel(0, -300);
+    expect((await cam()).distance).toBeLessThan(a.distance);
+  }).toPass({ timeout: 15_000 });
   const box = (await page.locator('#minimap').boundingBox())!;
   await page.mouse.click(box.x + 10, box.y + 10);
-  const b = await cam();
-  expect(b.x).toBeLessThan(500);
+  await expect.poll(async () => (await cam()).x).toBeLessThan(20);
 });
 
 test('performance: freeplay on hard keeps a good frame rate and a stable object count', async ({ page }) => {
@@ -176,20 +175,21 @@ test('performance: freeplay on hard keeps a good frame rate and a stable object 
   await page.getByRole('button', { name: /Start Freeplay/ }).click();
   await page.locator('[data-act="speed4"]').click();
   await page.waitForTimeout(3000);
-  const objs0 = await page.evaluate(() => (window as any).__openrescue.scene.children.list.length);
+  const count = () => page.evaluate(() => { let n = 0; (window as any).__openrescue.scene.renderer.scene.traverse(() => n++); return n; });
+  const objs0 = await count();
   const samples: number[] = [];
   for (let i = 0; i < 8; i++) {
-    // frames actually rendered per second (loop.actualFps can be stale when the loop stalls)
-    const a = await page.evaluate(() => ({ f: (window as any).__openrescue.game.loop.frame, t: performance.now() }));
+    // frames actually rendered per second
+    const a = await page.evaluate(() => ({ f: (window as any).__openrescue.scene.frame, t: performance.now() }));
     await page.waitForTimeout(1000);
-    const b = await page.evaluate(() => ({ f: (window as any).__openrescue.game.loop.frame, t: performance.now() }));
+    const b = await page.evaluate(() => ({ f: (window as any).__openrescue.scene.frame, t: performance.now() }));
     samples.push(((b.f - a.f) * 1000) / (b.t - a.t));
   }
-  const objs1 = await page.evaluate(() => (window as any).__openrescue.scene.children.list.length);
+  const objs1 = await count();
   const avg = samples.reduce((s, x) => s + x, 0) / samples.length;
   console.log(`PERF avg fps=${avg.toFixed(1)} min=${Math.min(...samples).toFixed(1)} objects ${objs0} -> ${objs1}`);
-  expect(avg).toBeGreaterThan(6); // software-rendered (SwiftShader) browser runs ~10-20 fps; this only guards against regressions
-  expect(objs1).toBeLessThan(objs0 + 200);
+  expect(avg).toBeGreaterThan(2); // software-rendered (SwiftShader) 3D is slow; this only guards against a stall
+  expect(objs1).toBeLessThan(objs0 * 1.5);
 });
 
 test('audio: engine starts after a gesture, reacts to fire and sirens, and honours mute', async ({ page }) => {
@@ -342,54 +342,6 @@ test('vehicles start parked in the station lot, not on the road', async ({ page 
   expect(res.length).toBe(await page.evaluate(() => (window as any).__openrescue.world.map.stations.reduce((n: number, st: any) => n + st.fleet.length, 0)));
   expect(res.length).toBeGreaterThanOrEqual(15);
   expect(res.every((r: any) => r.lot && !r.road)).toBe(true);
-});
-
-test('3D view: select engine, send to a house fire, dismount, extinguish, incident disappears', async ({ page }) => {
-  test.setTimeout(180_000);
-  await openFreeplay(page);
-  await page.evaluate(() => (window as any).__openrescue.scene.setViewMode('3d'));
-  await page.waitForFunction(() => !!(window as any).__openrescue.scene.renderer3d);
-  await expect(page.locator('canvas').nth(1)).toBeVisible(); // the three.js canvas, on top of the hidden Phaser one
-
-  const info = await page.evaluate(() => {
-    const or = (window as any).__openrescue;
-    const w = or.world;
-    const inc = w.spawnIncident('house_fire', { severity: 1 });
-    w.questionCaller(inc.id); // software GL runs the game slowly: do not wait for the caller to tell it all by themselves
-    for (const id of inc.victims) w.victims.delete(id);
-    inc.victims = [];
-    const b = w.buildings.get(inc.buildingId);
-    or.scene.centerOn(b.x + b.w / 2, b.y + b.h / 2);
-    or.scene.zoomBy(0.6);
-    const engine = [...w.vehicles.values()].find((v: any) => v.defId === 'fire_engine');
-    return { incId: inc.id, bx: b.x + b.w / 2, by: b.y + b.h / 2, bid: b.id, vid: engine.id };
-  });
-  await page.waitForTimeout(400); // let the 3D camera render a few frames (matrixWorld) before reading screen coordinates
-
-  await expect(page.locator('#incident-list')).toContainText('Woningbrand', { timeout: 25_000 }); // the caller first only gives confused words and tells what it is after a few seconds
-  await page.locator(`[data-vid="${info.vid}"]`).click();
-  await expect(page.locator('#unit-panel')).toContainText('Tankautospuit');
-  await page.locator('[data-act="speed4"]').click();
-
-  // Right-click the burning building in the 3D view: ray-picked through the three.js camera to the ground plane.
-  const target = await screenOf(page, info.bx, info.by);
-  await page.mouse.click(target.x, target.y, { button: 'right' });
-  await page.waitForFunction(id => (window as any).__openrescue.world.vehicles.get(id).path.length > 0, info.vid);
-  await page.waitForFunction(id => (window as any).__openrescue.world.vehicles.get(id).path.length === 0, info.vid, { timeout: 150_000 });
-
-  await page.getByRole('button', { name: /Uitstappen/ }).click();
-  await page.waitForFunction(id => (window as any).__openrescue.world.vehicles.get(id).crew.every((r: number) => !(window as any).__openrescue.world.responders.get(r).inVehicle), info.vid);
-  await page.locator('[data-ability="extinguish"]').click();
-  await page.waitForFunction(() => [...(window as any).__openrescue.world.responders.values()].some((r: any) => r.task?.type === 'extinguish'));
-
-  await page.waitForFunction(id => !(window as any).__openrescue.world.incidents.has(id), info.incId, { timeout: 90_000 });
-  const res = await page.evaluate(id => (window as any).__openrescue.world.buildings.get(id).fire, info.bid);
-  expect(res).toBe(0);
-  await page.screenshot({ path: 'test-results/scenario-3d-resolved.png' });
-
-  // switching back to 2D hides the three.js canvas and shows the Phaser one again
-  await page.evaluate(() => (window as any).__openrescue.scene.setViewMode('2d'));
-  await expect(page.locator('canvas').first()).toBeVisible();
 });
 
 test('missions menu: start a mission and see its first incident', async ({ page }) => {

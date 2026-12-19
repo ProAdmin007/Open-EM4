@@ -1,7 +1,6 @@
-import type { GameScene } from '../game/scene';
+import type { Game } from '../game/game';
 import { missionBriefing } from '../sim/briefing';
 import { equipmentInfo } from '../game/equipment';
-import { T } from '../game/scene';
 import { DIFFICULTY, World, type WorldOptions } from '../sim/world';
 import type { Ability, Category, Difficulty, GameEvent, Task } from '../sim/types';
 import { hashSeed } from '../sim/rng';
@@ -51,12 +50,8 @@ export class UI {
   private mini = document.createElement('canvas');
   private miniFor: unknown = null;
 
-  constructor(private scene: GameScene) {
+  constructor(private scene: Game) {
     scene.edgeScroll = this.settings.edgeScroll;
-    // automated tests (`?e2e`) stay in the fast 2D view unless they ask for 3D; players get the 3D game by default
-    const q = new URLSearchParams(location.search);
-    if (q.has('e2e') && !q.has('fx')) this.settings.viewMode = '2d';
-    void scene.setViewMode(this.settings.viewMode);
     scene.onEvent(e => { this.toast(e); scene.audio?.onGameEvent(e); });
     this.bind();
     this.applyAudio();
@@ -329,9 +324,12 @@ export class UI {
     for (const v of w.vehicles.values()) { ctx.fillStyle = col[v.category]; ctx.fillRect(v.x * sx - 2, v.y * sy - 2, 4, 4); }
     const pulse = 3 + (performance.now() / 150) % 3;
     for (const i of w.incidents.values()) { ctx.strokeStyle = '#ff1744'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(i.x * sx, i.y * sy, pulse, 0, 7); ctx.stroke(); }
-    const v = s.cameras.main.worldView;
+    // what the camera sees: the four screen corners projected on the ground
+    const corners = [[0, 0], [innerWidth, 0], [innerWidth, innerHeight], [0, innerHeight]].map(([x, y]) => s.screenToTile(x, y)).filter(p => p !== null);
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
-    ctx.strokeRect((v.x / T) * sx, (v.y / T) * sy, (v.width / T) * sx, (v.height / T) * sy);
+    ctx.beginPath();
+    for (const p of corners) ctx.lineTo(p.x * sx, p.y * sy);
+    ctx.closePath(); ctx.stroke();
   }
 
   // ---------- screens ----------
@@ -348,7 +346,7 @@ export class UI {
         card(`<h1>🚒 OpenRescue RTS</h1><div class="sub">Open source hulpdienstensimulatie in je browser</div><div class="col">
           <button id="b-new" class="primary">▶ Nieuw spel</button><button id="b-free">♾ Freeplay</button><button id="b-miss">🎯 Missies</button>
           <button id="b-cont" ${save ? '' : 'disabled'}>⏵ Doorgaan met opgeslagen spel</button><button id="b-scores">🏆 Highscores</button><button id="b-set">⚙ Instellingen</button>
-          <button id="b-view">${this.settings.viewMode === '3d' ? '🧊 Weergave: 3D' : '▦ Weergave: 2D'}</button></div>
+</div>
           <p class="help">Nieuw spel start met een willekeurige brand, medische melding en politiemelding en gaat daarna door in Freeplay. De meldkamer spreekt elke melding in.</p>`);
         on('b-new', () => this.start({ seed: hashSeed(String(Date.now()) + Math.random()), difficulty: this.settings.difficulty, freeplay: true, scripted: true }));
         on('b-free', () => this.showScreen('freeplay'));
@@ -356,12 +354,6 @@ export class UI {
         on('b-set', () => this.showScreen('settings', 'main'));
         on('b-scores', () => this.showScreen('scores'));
         on('b-miss', () => this.showScreen('missions'));
-        on('b-view', () => {
-          this.settings.viewMode = this.settings.viewMode === '3d' ? '2d' : '3d';
-          saveSettings(this.settings);
-          void this.scene.setViewMode(this.settings.viewMode);
-          this.showScreen('main');
-        });
         break;
       case 'missions': {
         const list = Object.values(this.scene.content.missions).map(m => `<button class="mission" data-mission="${esc(m.id)}"><b>${esc(m.name)}</b> ${'★'.repeat(m.level)}<small>${esc(m.description)}</small></button>`).join('');
@@ -420,10 +412,9 @@ export class UI {
             <div class="row"><button id="s-test-siren">▶ Test sirene</button><button id="s-test-voice">▶ Test meldkamer</button><button id="s-test-beat">▶ Test hartslag</button></div>
           </details>
           <label>Standaard spelsnelheid<select id="s-speed">${[1, 2, 4].map(n => `<option value="${n}" ${this.settings.defaultSpeed === n ? 'selected' : ''}>${n}×</option>`).join('')}</select></label>
-          <label>Weergave<select id="s-view"><option value="2d" ${this.settings.viewMode === '2d' ? 'selected' : ''}>2D</option><option value="3d" ${this.settings.viewMode === '3d' ? 'selected' : ''}>3D</option></select></label>
           <label>Meldkamer spreekt meldingen in<input id="s-voice" type="checkbox" ${this.settings.voice !== false ? 'checked' : ''}></label>
-          <label>3D: schaduwen<input id="s-shadows" type="checkbox" ${localStorage.getItem('openrescue.shadows') !== '0' ? 'checked' : ''}></label>
-          <label>3D: dag en nacht<input id="s-daynight" type="checkbox" ${localStorage.getItem('openrescue.daynight') !== '0' ? 'checked' : ''}></label>
+          <label>Schaduwen<input id="s-shadows" type="checkbox" ${localStorage.getItem('openrescue.shadows') !== '0' ? 'checked' : ''}></label>
+          <label>Dag en nacht<input id="s-daynight" type="checkbox" ${localStorage.getItem('openrescue.daynight') !== '0' ? 'checked' : ''}></label>
           <hr style="border-color:#34405a;width:100%">
           <div><b>Mods</b> <span class="help">(JSON-bestand met voertuigen, incidenten, rollen of kaarten — zie docs/modding.md)</span></div>
           <input id="s-mod" type="file" accept=".json,application/json">
@@ -441,13 +432,10 @@ export class UI {
           this.settings.voiceName = (sc.querySelector('#s-voicename') as HTMLSelectElement).value;
           this.settings.voiceRate = Number((sc.querySelector('#s-voicerate') as HTMLInputElement).value) / 100;
           this.settings.volume = Number((sc.querySelector('#s-vol') as HTMLInputElement).value) / 100;
-          const view = (sc.querySelector('#s-view') as HTMLSelectElement).value as '2d' | '3d';
-          if (view !== this.settings.viewMode) { this.settings.viewMode = view; void this.scene.setViewMode(this.settings.viewMode); }
           this.scene.edgeScroll = this.settings.edgeScroll;
           const shadows = (sc.querySelector('#s-shadows') as HTMLInputElement).checked, dayNight = (sc.querySelector('#s-daynight') as HTMLInputElement).checked;
           try { localStorage.setItem('openrescue.shadows', shadows ? '1' : '0'); localStorage.setItem('openrescue.daynight', dayNight ? '1' : '0'); } catch { /* storage unavailable */ }
-          const r3 = this.scene.renderer3d as unknown as { setShadows?(on: boolean): void; setDayNight?(on: boolean): void } | null;
-          r3?.setShadows?.(shadows); r3?.setDayNight?.(dayNight);
+          this.scene.renderer.setShadows(shadows); this.scene.renderer.setDayNight(dayNight);
           this.applyAudio();
           saveSettings(this.settings);
         };

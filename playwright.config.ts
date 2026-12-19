@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: 'tests/e2e',
-  timeout: 90_000,
+  timeout: 180_000,
   workers: 1,
   // The software-rendered WebGL context of the first page in a fresh browser is sometimes lost at start-up; retry instead of failing.
   retries: 2,

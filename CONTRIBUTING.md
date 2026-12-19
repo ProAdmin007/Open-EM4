@@ -15,7 +15,7 @@ npm run bench        # headless simulation benchmark
 
 ## Guidelines
 
-- Keep `src/sim` free of Phaser/DOM code. It must stay deterministic: use the world's seeded `Rng`, never `Math.random()`.
+- Keep `src/sim` free of rendering/DOM code. It must stay deterministic: use the world's seeded `Rng`, never `Math.random()`.
 - Rendering and UI only *read* simulation state and send orders through `World` methods (`orderMove`, `orderAbility`, `contextOrder`, ...).
 - New gameplay content should be data (JSON) first. See `docs/modding.md`.
 - Add a unit test for every simulation change, and a Playwright test for new player-facing flows.

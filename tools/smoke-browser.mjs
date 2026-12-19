@@ -1,4 +1,4 @@
-// Browser smoke test: plays freeplay in 2D and 3D at high speed with random dispatches, reports console errors and page errors.
+// Browser smoke test: plays freeplay at high speed with random dispatches, reports console errors and page errors.
 // Usage: npm run build && npx vite preview --port 4173, then node tools/smoke-browser.mjs [seconds=60]
 import { chromium } from '@playwright/test';
 const secs = Number(process.argv[2] ?? 60);
@@ -13,9 +13,8 @@ await page.waitForFunction(() => !!window.__openrescue?.scene, undefined, { time
 await page.getByRole('button', { name: /Freeplay/ }).click();
 await page.getByRole('button', { name: /Start Freeplay/ }).click();
 await page.waitForFunction(() => window.__openrescue?.scene?.state === 'playing');
-for (const mode of (process.env.MODES ?? '2d,3d,2d,3d').split(',')) {
+for (const mode of ['run 1', 'run 2']) {
   curMode = mode;
-  await page.evaluate(m => window.__openrescue.scene.setViewMode(m), mode);
   await page.evaluate(() => window.__openrescue.scene.setSpeed(4)).catch(() => {});
   const end = Date.now() + secs * 1000 / 4;
   while (Date.now() < end) {

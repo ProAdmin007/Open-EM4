@@ -5,16 +5,14 @@ const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
 for (let i = 0; i < 8; i++) {
   await page.goto('http://localhost:4173/?e2e&fx');
   await page.waitForFunction(() => !!window.__openrescue?.scene, undefined, { timeout: 15000 }).catch(() => {});
-  const a = await page.evaluate(() => window.__openrescue?.game?.loop?.frame ?? -1);
+  const a = await page.evaluate(() => window.__openrescue?.scene?.frame ?? -1);
   await page.waitForTimeout(1200);
-  const b = await page.evaluate(() => window.__openrescue?.game?.loop?.frame ?? -1);
+  const b = await page.evaluate(() => window.__openrescue?.scene?.frame ?? -1);
   if (a >= 0 && b > a + 3) break;
 }
 await page.getByRole('button', { name: /Freeplay/ }).click();
 await page.getByRole('button', { name: /Start Freeplay/ }).click();
 await page.waitForFunction(() => window.__openrescue?.scene?.state === 'playing');
-await page.evaluate(() => window.__openrescue.scene.setViewMode('3d'));
-await page.waitForFunction(() => !!window.__openrescue.scene.renderer3d);
 const speed = n => page.locator(`[data-act="speed${n}"]`).click().catch(() => {});
 
 // 1) a big house fire at dusk
@@ -24,7 +22,7 @@ await page.evaluate(() => {
   const inc = w.spawnIncident('house_fire', { severity: 3 });
   const b = w.buildings.get(inc.buildingId);
   b.fire = 70; b.resistance = 40; // keep it burning
-  or.scene.renderer3d.distance = 55; or.scene.centerOn(b.x + b.w / 2, b.y + b.h / 2 + 3);
+  or.scene.renderer.distance = 55; or.scene.centerOn(b.x + b.w / 2, b.y + b.h / 2 + 3);
 });
 await speed(1);
 await page.waitForTimeout(5000);
@@ -41,7 +39,7 @@ await page.evaluate(() => {
   const amb = [...w.vehicles.values()].find(v => v.defId === 'ambulance');
   w.orderMove([amb.id], inc.x, inc.y + 1);
   window.__m = { inc, ambId: amb.id };
-  or.scene.renderer3d.distance = 30; or.scene.renderer3d.yaw = 5.3; or.scene.centerOn(inc.x + 1, inc.y);
+  or.scene.renderer.distance = 30; or.scene.renderer.yaw = 5.3; or.scene.centerOn(inc.x + 1, inc.y);
 });
 await page.waitForTimeout(3000);
 await page.screenshot({ path: 'docs/screenshot-3d-accident.png' });

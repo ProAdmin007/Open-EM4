@@ -1,7 +1,7 @@
 {
   "name": "openrescue-rts",
   "version": "0.1.0",
-  "description": "OpenRescue RTS - free, open-source emergency-services real-time strategy game for the browser (fire brigade, ambulance, police, technical rescue). Emergency 4 inspired. TypeScript + Phaser 4.",
+  "description": "OpenRescue RTS - free, open-source emergency-services real-time strategy game for the browser (fire brigade, ambulance, police, technical rescue). Emergency 4 inspired. TypeScript + three.js.",
   "keywords": [
     "game",
     "browser-game",
@@ -15,8 +15,7 @@
     "firefighter",
     "ambulance",
     "police",
-    "phaser",
-    "phaser4",
+    "threejs",
     "typescript",
     "vite",
     "webgl",
@@ -49,7 +48,6 @@
     "package:win": "npm run build && electron-packager . OpenRescue --platform=win32 --arch=x64 --out=dist-app --overwrite --ignore=\"^/(tests|tools|docs|legacy|src|test-results|release|dist-app|[.]claude|[.]github|node_modules|package-lock[.]json)\""
   },
   "dependencies": {
-    "phaser": "^4.2.1",
     "three": "0.179.0"
   },
   "devDependencies": {

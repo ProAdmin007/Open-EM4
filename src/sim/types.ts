@@ -156,6 +156,7 @@ export interface Vehicle extends Entity {
   /** Emergency vehicle may drive against the lane direction (set after it got blocked). */
   contraflow: boolean;
   /** Seconds the vehicle has been waiting for something in its way. */
+  anchor: { x: number; y: number } | null; // where the current hold-up began
   blocked: number;
   /** Tile keys to route around (blockers met on this trip). */
   avoid: number[];

@@ -5,16 +5,14 @@ const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
 for (let i = 0; i < 8; i++) {
   await page.goto('http://localhost:4173/?e2e&fx');
   await page.waitForFunction(() => !!window.__openrescue?.scene, undefined, { timeout: 15000 }).catch(() => {});
-  const a = await page.evaluate(() => window.__openrescue?.game?.loop?.frame ?? -1);
+  const a = await page.evaluate(() => window.__openrescue?.scene?.frame ?? -1);
   await page.waitForTimeout(1200);
-  const b = await page.evaluate(() => window.__openrescue?.game?.loop?.frame ?? -1);
+  const b = await page.evaluate(() => window.__openrescue?.scene?.frame ?? -1);
   if (a >= 0 && b > a + 3) break;
 }
 await page.getByRole('button', { name: /Freeplay/ }).click();
 await page.getByRole('button', { name: /Start Freeplay/ }).click();
 await page.waitForFunction(() => window.__openrescue?.scene?.state === 'playing');
-await page.evaluate(() => window.__openrescue.scene.setViewMode('3d'));
-await page.waitForFunction(() => !!window.__openrescue.scene.renderer3d);
 await page.evaluate(() => {
   const w = window.__openrescue.world;
   w.orderDismount([...w.vehicles.keys()]);
@@ -26,7 +24,7 @@ await page.evaluate(() => {
   window.__roles = pick.map(r => r.role);
   pick.forEach((r, i) => { r.x = r.px = spot.x + 1 + i * 1.1; r.y = r.py = spot.y + 0.5; r.path = []; r.task = null; });
   w.paused = true;
-  window.__openrescue.scene.renderer3d.distance = 26;
+  window.__openrescue.scene.renderer.distance = 26;
   window.__openrescue.scene.centerOn(spot.x + 1 + pick.length * 0.55, spot.y + 1.2);
 });
 await page.waitForTimeout(2500);

@@ -40,9 +40,8 @@ for (const difficulty of ['normal', 'hard'] as const) for (let seed = 1; seed <=
     const park = w.isParking(Math.floor(v.x), Math.floor(v.y)) ? 'parking' : w.isIntersection(Math.floor(v.x), Math.floor(v.y)) ? 'junction' : 'road';
     const k = `${b.kind}${b.halted ? '-halted' : '-moving'}@${park}`; blockKinds[k] = (blockKinds[k] ?? 0) + dt;
     if (w.vehicleDef(v).flying) return orig(v, b, dt);
+    tot.blocked += dt;
     if (false) { const np = (w as any).overtakePath(v.x, v.y, v.path, v.id); const r = np ? 'OK' : (globalThis as any).__ot; otReasons[r] = (otReasons[r] ?? 0) + dt; }
-    if (process.env.TQ_DEF && process.env.TQ_CTX === ctx && w.vehicleDef(v).id === process.env.TQ_DEF && (!process.env.TQ_ID || v.id === Number(process.env.TQ_ID)) && Math.abs(w.time - Math.round(w.time / 5) * 5) < 0.04) { const bv = b.id !== undefined ? w.vehicles.get(b.id) : undefined; if (w.time !== (globalThis as any).__lt && process.env.TQ_DIAG && Math.abs(w.time - 385) < 0.04) { const np = (w as any).overtakePath(v.x, v.y, v.path, v.id); console.log('DIAG overtake', !!np, (globalThis as any).__ot, (globalThis as any).__ot, 'lane', JSON.stringify(w.laneAt(Math.floor(v.x), Math.floor(v.y))), [1,2,3,4,5,6,7].map(i => { const l = w.laneAt(92, 73 + i); const o = w.laneAt(93, 73 + i); return `${73 + i}:${l ? l.x + ',' + l.y : '-'}|${o ? o.x + ',' + o.y : '-'}${w.isIntersection(92, 73 + i) ? 'X' : ''}`; }).join(' '), 'path', JSON.stringify(v.path.slice(0, 8)), 'civs near', w.civilians.filter(c => Math.hypot(c.x - 93, c.y - 76) < 8).map(c => `${c.id}@${c.x.toFixed(1)},${c.y.toFixed(1)}`)); }
-    if (w.time !== (globalThis as any).__lt) { (globalThis as any).__lt = w.time; console.log('  trace', w.time.toFixed(0), 'cf', v.contraflow, 'ghost', v.ghost.toFixed(1), 'bl', v.blocked.toFixed(1), 'plen', v.path.length, v.name, v.x.toFixed(1), v.y.toFixed(1), 'ang', v.angle.toFixed(2), 'next', JSON.stringify(v.path[0]), 'dest', JSON.stringify(v.dest), 'by', b.kind, bv ? `${bv.name} ${bv.x.toFixed(1)},${bv.y.toFixed(1)} ang ${bv.angle.toFixed(2)} path${bv.path.length} out${bv.crew.filter(c => !w.responders.get(c)!.inVehicle).length}` : `${b.x?.toFixed(1)},${b.y?.toFixed(1)}`, 'jam', ((w as any).jam.get(v.id) ?? 0).toFixed(0)); } }
     const sk = `${Math.floor(v.x / 4) * 4},${Math.floor(v.y / 4) * 4}`; blockSpots[sk] = (blockSpots[sk] ?? 0) + dt;
     return orig(v, b, dt);
   };
@@ -70,7 +69,7 @@ for (const difficulty of ['normal', 'hard'] as const) for (let seed = 1; seed <=
       if (process.env.TQ_EV && ctx === process.env.TQ_EV) console.log('EV', w.time.toFixed(0), e.message);
     }
     eventsSeen = w.events.length;
-    if (process.env.TQ_DUMP) { const [dc, dt0] = process.env.TQ_DUMP.split('@'); if (dc === ctx && Math.abs(w.time - Number(dt0)) < 0.02) for (const v of w.vehicles.values()) if (!w.vehicleDef(v).flying && Math.hypot(v.x - Number(process.env.TQ_X), v.y - Number(process.env.TQ_Y)) < 6) console.log('DUMP', w.vehicleDef(v).id, v.id, v.x.toFixed(2), v.y.toFixed(2), 'ang', v.angle.toFixed(2), 'path', v.path.length, 'dest', JSON.stringify(v.dest), 'blocked', v.blocked.toFixed(1), 'jam', (w as any).jam.get(v.id), 'ghost', v.ghost.toFixed(1), 'cf', v.contraflow, 'state', v.state, 'ret', v.returning, 'speed', v.speedNow.toFixed(2)); }
+    if (process.env.TQ_DUMP) { const [dc, dt0] = process.env.TQ_DUMP.split('@'); if (dc === ctx && Math.abs(w.time - Number(dt0)) < 0.02) for (const v of w.vehicles.values()) if (!w.vehicleDef(v).flying && Math.hypot(v.x - Number(process.env.TQ_X), v.y - Number(process.env.TQ_Y)) < 6) console.log('DUMP', w.vehicleDef(v).id, v.id, v.x.toFixed(2), v.y.toFixed(2), 'ang', v.angle.toFixed(2), 'path', v.path.length, 'dest', JSON.stringify(v.dest), 'blocked', v.blocked.toFixed(1), 'ghost', v.ghost.toFixed(1), 'cf', v.contraflow, 'state', v.state, 'ret', v.returning, 'speed', v.speedNow.toFixed(2)); }
     const boxes: (Box & { label: string; air: boolean })[] = [];
     for (const v of w.vehicles.values()) {
       const def = w.vehicleDef(v);
@@ -80,7 +79,7 @@ for (const difficulty of ['normal', 'hard'] as const) for (let seed = 1; seed <=
       const p = prev.get(v.id);
       const moving = v.path.length > 0;
       tot.vehSeconds += SIM_DT;
-      if (moving) { tot.moving += SIM_DT; if (v.blocked > 0) tot.blocked += SIM_DT; if (v.ghost > 0) tot.ghost += SIM_DT; if (v.contraflow) tot.contraflow += SIM_DT; }
+      if (moving) { tot.moving += SIM_DT; if (v.ghost > 0) tot.ghost += SIM_DT; if (v.contraflow) tot.contraflow += SIM_DT; }
       if (p) {
         const d = Math.hypot(v.x - p.x, v.y - p.y), vmax = def.maxSpeed * KMH_TO_TILES * 1.15 * SIM_DT;
         if (d > vmax * 1.5 + 0.35) { tot.teleports++; note(`${ctx} t=${w.time.toFixed(1)} ${def.id}#${v.id} jumped ${d.toFixed(2)} tiles in one tick`); }
@@ -101,7 +100,7 @@ for (const difficulty of ['normal', 'hard'] as const) for (let seed = 1; seed <=
         const tx = Math.floor(v.x), ty = Math.floor(v.y), bad = !(w as any).clearStopTile(tx, ty);
         const k = `${(w as any).isBay?.(tx, ty) ? "bay" : bad ? "BAD" : "ok"} ret=${v.returning} silent=${v.silent} hosp=${v.toHospital} blocked=${v.blocked > 0 ? 'y' : 'n'}`;
         stopKinds[k] = (stopKinds[k] ?? 0) + 1;
-        if (bad && stopNotes.length < 12) stopNotes.push(`${ctx} t=${w.time.toFixed(0)} ${def.id}#${v.id} at ${v.x.toFixed(1)},${v.y.toFixed(1)} jam=${((w as any).jam.get(v.id) ?? 0).toFixed(0)} ${k}`);
+        if (bad && stopNotes.length < 12) stopNotes.push(`${ctx} t=${w.time.toFixed(0)} ${def.id}#${v.id} at ${v.x.toFixed(1)},${v.y.toFixed(1)} held=${v.blocked.toFixed(0)} ${k}`);
       }
       if (moving && !w.isRoad(Math.floor(v.x), Math.floor(v.y)) && !w.isParking(Math.floor(v.x), Math.floor(v.y)) && !(w as any).isBay?.(Math.floor(v.x), Math.floor(v.y))) { tot.offroad++; if (tot.offroad < 6) note(`${ctx} t=${w.time.toFixed(1)} ${def.id}#${v.id} off the road at ${v.x.toFixed(1)},${v.y.toFixed(1)}`); }
       // trips: from the moment a path appears until it is empty
@@ -144,3 +143,6 @@ console.log('siren vehicles crawling (<2.2 tiles/s), seconds by situation:', JSO
 
 console.log('stops on the road', JSON.stringify(stopKinds));
 for (const n of stopNotes) console.log('  stop', n);
+
+// machine-readable totals, used by tools/traffic-parallel.mjs to add up the runs
+if (process.env.TQ_JSON) console.log('JSON ' + JSON.stringify({ ...tot, ratios: tripTimes.map(t => t.ratio), crawl }));

@@ -3,12 +3,12 @@
 # 🚒 OpenRescue RTS
 
 **A free, open-source emergency-services strategy game that runs in your browser.**
-Command fire engines, ambulances, police cars and tow trucks in a living city — an *Emergency 4*–inspired spiritual successor built with TypeScript and Phaser 4.
+Command fire engines, ambulances, police cars and tow trucks in a living city — an *Emergency 4*–inspired spiritual successor built with TypeScript and three.js.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CI](https://github.com/ProAdmin007/Open-EM4/actions/workflows/ci.yml/badge.svg)](https://github.com/ProAdmin007/Open-EM4/actions/workflows/ci.yml)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
-[![Phaser 4](https://img.shields.io/badge/Phaser-4-8A2BE2)](https://phaser.io)
+[![three.js](https://img.shields.io/badge/three.js-3D-000000?logo=threedotjs)](https://threejs.org)
 [![Tests](https://img.shields.io/badge/tests-150%20unit%20%2B%2016%20browser-brightgreen)](tests)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-proadmin007-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/proadmin007)
 
@@ -60,8 +60,8 @@ It is inspired by the gameplay of *Emergency 4* (2006), but it is an **independe
 - 🔊 **Fully procedural audio** – Dutch-style two-tone sirens, crackling fire, water spray, traffic hum and UI effects, all synthesised with the Web Audio API (no sound files).
 - 🎯 **Game modes** – six missions, endless Freeplay (Easy / Normal / Hard, seeded for reproducible scenarios), save & load, local highscores.
 - 🧩 **Moddable** – vehicles, roles, incidents, missions and maps are validated JSON; an example content pack is included.
-- 🧪 **Well tested** – deterministic simulation with 136 unit tests and 16 Playwright browser tests (including the full "drive to a fire, dismount, extinguish, incident disappears" scenario, in both the 2D and 3D views).
-- 🧊 **The 3D game** – the game is played in 3D by default (the 2D view is still there as a lightweight alternative): a procedural three.js city (buildings, vehicles, people, fire/smoke, traffic lights) with an RTS camera, next to the original 2D view; switch in Settings or the main menu. Lazily loaded, so it costs nothing if you never turn it on ([docs/3d.md](docs/3d.md)).
+- 🧪 **Well tested** – deterministic simulation with 177 unit tests and 15 Playwright browser tests (including the full "drive to a fire, dismount, extinguish, incident disappears" scenario).
+- 🧊 **3D city** – a procedural three.js city (buildings, vehicles, people, fire/smoke, traffic lights) with an RTS camera; everything is generated in code ([docs/3d.md](docs/3d.md)).
 
 The experimental 3D view (procedural three.js, no external assets):
 
@@ -114,7 +114,7 @@ Earn points and budget by resolving calls quickly, spend the budget on **reinfor
 
 ## Under the hood
 
-- **TypeScript (strict), Phaser 4, Vite, Vitest, Playwright**; DOM HUD; Web Audio; no backend required.
+- **TypeScript (strict), three.js, Vite, Vitest, Playwright**; DOM HUD; Web Audio; no backend required.
 - `src/sim` – a deterministic, headless simulation on a fixed 30 Hz time step: A\* pathfinding, lanes and collision avoidance (oriented-box separating-axis tests), fire spread, casualties, incidents, missions, save/load. Seeded RNG.
 - `src/game` – rendering, input, particles, audio. `src/ui` – Dutch HUD and menus.
 - JSON content in `src/data`, a city generator in `tools/genmap.mjs`, a headless benchmark in `tools/bench.ts`.
@@ -164,4 +164,4 @@ If you enjoy the project, you can support its development:
 
 [MIT](LICENSE) – the code and all generated assets. See [THIRD_PARTY.md](THIRD_PARTY.md) for dependencies.
 
-<sub>Keywords: emergency 4 alternative, browser emergency game, firefighter game, ambulance game, police game, 112 game, hulpdienstenspel, brandweer spel, open source RTS, emergency services simulation, TypeScript game, Phaser 4 game.</sub>
+<sub>Keywords: emergency 4 alternative, browser emergency game, firefighter game, ambulance game, police game, 112 game, hulpdienstenspel, brandweer spel, open source RTS, emergency services simulation, TypeScript game, three.js game.</sub>

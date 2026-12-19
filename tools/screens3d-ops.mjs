@@ -5,16 +5,14 @@ const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
 for (let i = 0; i < 8; i++) {
   await page.goto('http://localhost:4173/?e2e&fx');
   await page.waitForFunction(() => !!window.__openrescue?.scene, undefined, { timeout: 15000 }).catch(() => {});
-  const a = await page.evaluate(() => window.__openrescue?.game?.loop?.frame ?? -1);
+  const a = await page.evaluate(() => window.__openrescue?.scene?.frame ?? -1);
   await page.waitForTimeout(1200);
-  const b = await page.evaluate(() => window.__openrescue?.game?.loop?.frame ?? -1);
+  const b = await page.evaluate(() => window.__openrescue?.scene?.frame ?? -1);
   if (a >= 0 && b > a + 3) break;
 }
 await page.getByRole('button', { name: /Freeplay/ }).click();
 await page.getByRole('button', { name: /Start Freeplay/ }).click();
 await page.waitForFunction(() => window.__openrescue?.scene?.state === 'playing');
-await page.evaluate(() => window.__openrescue.scene.setViewMode('3d'));
-await page.waitForFunction(() => !!window.__openrescue.scene.renderer3d);
 await page.locator('[data-act="speed4"]').click().catch(() => {});
 
 // 1) bomb robot at a suspicious package
@@ -27,7 +25,7 @@ await page.evaluate(() => {
   w.orderMove([squad.id], b.door.x + 0.5, b.door.y + 1.5);
   window.__shot = { inc, squadId: squad.id, bx: b.x + b.w / 2, by: b.y + b.h / 2 + b.h / 2 + 1 };
   or.scene.select([squad.id]);
-  or.scene.renderer3d.distance = 40; or.scene.centerOn(window.__shot.bx, window.__shot.by);
+  or.scene.renderer.distance = 40; or.scene.centerOn(window.__shot.bx, window.__shot.by);
 });
 await page.waitForFunction(() => !window.__openrescue.world.vehicles.get(window.__shot.squadId).path.length, undefined, { timeout: 120000 });
 await page.evaluate(() => {
@@ -43,7 +41,7 @@ await page.evaluate(() => {
 });
 await page.locator('[data-act="speed1"]').click().catch(() => {});
 await page.waitForFunction(() => [...window.__openrescue.world.responders.values()].some(r => r.task?.type === 'defuse'), undefined, { timeout: 60000 });
-await page.evaluate(() => { const s = window.__shot, or = window.__openrescue; or.scene.renderer3d.distance = 24; or.scene.centerOn(s.inc.x, s.by - 0.2); });
+await page.evaluate(() => { const s = window.__shot, or = window.__openrescue; or.scene.renderer.distance = 24; or.scene.centerOn(s.inc.x, s.by - 0.2); });
 await page.waitForTimeout(2500);
 await page.screenshot({ path: 'docs/screenshot-3d-bomb.png' });
 
@@ -56,7 +54,7 @@ await page.evaluate(() => {
   or.scene.select([v.id]);
   w.orderMove([v.id], b.door.x + 0.5, b.door.y + 1.5);
   window.__shot2 = { vid: v.id, bid: b.id, bx: b.x + b.w / 2, by: b.y + b.h / 2 + 2 };
-  or.scene.renderer3d.distance = 70; or.scene.centerOn(window.__shot2.bx, window.__shot2.by);
+  or.scene.renderer.distance = 70; or.scene.centerOn(window.__shot2.bx, window.__shot2.by);
 });
 await page.locator('[data-act="speed4"]').click().catch(() => {});
 await page.waitForFunction(() => !window.__openrescue.world.vehicles.get(window.__shot2.vid).path.length, undefined, { timeout: 120000 });
@@ -67,7 +65,7 @@ await page.evaluate(() => {
 });
 await page.waitForFunction(() => window.__openrescue.world.aerialActive(window.__shot2.bid), undefined, { timeout: 60000 });
 await page.locator('[data-act="speed1"]').click().catch(() => {});
-await page.evaluate(() => { const w = window.__openrescue.world, v = w.vehicles.get(window.__shot2.vid), or = window.__openrescue; or.scene.renderer3d.distance = 44; or.scene.centerOn(v.x, v.y - 3); });
+await page.evaluate(() => { const w = window.__openrescue.world, v = w.vehicles.get(window.__shot2.vid), or = window.__openrescue; or.scene.renderer.distance = 44; or.scene.centerOn(v.x, v.y - 3); });
 await page.waitForTimeout(3500);
 await page.screenshot({ path: 'docs/screenshot-3d-aerial.png' });
 await browser.close();
